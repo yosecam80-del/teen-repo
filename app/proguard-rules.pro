@@ -1,0 +1,14 @@
+# ProGuard / R8 rules — Local FM (chuẩn android-build API 37.2 / AGP 9.5.3)
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# ONNX Runtime JNI
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
+# PDFBox Android & Apache Commons Compress / XZ
+-dontwarn com.tom_roush.pdfbox.**
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.tukaani.xz.**
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
