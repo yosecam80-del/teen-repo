@@ -1,4 +1,7 @@
 package dev.bosz.localfm
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.defaultMinSize
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -831,6 +834,13 @@ private object UriThumbCache {
     }
 }
 
+private val GridShape8 = RoundedCornerShape(8.dp)
+private val GridShape4 = RoundedCornerShape(4.dp)
+private val GridShape3 = RoundedCornerShape(3.dp)
+private val GridZoneBadgeBg = Color(0xB30F172A)
+private val GridPlayBadgeBg = Color(0xBB000000)
+private val GridMenuPillBg = Color(0x99000000)
+
 @Composable
 fun MediaThumbBox(
     item: FileItem,
@@ -845,9 +855,9 @@ fun MediaThumbBox(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(GridShape8)
             .background(GridThumbBg)
-            .border(0.6.dp, GridThumbBorder, RoundedCornerShape(8.dp)),
+            .border(0.6.dp, GridThumbBorder, GridShape8),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -858,8 +868,8 @@ fun MediaThumbBox(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(3.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color(0xB30F172A))
+                .clip(GridShape3)
+                .background(GridZoneBadgeBg)
                 .padding(horizontal = 3.dp, vertical = 1.dp)
         )
         when {
@@ -876,9 +886,10 @@ fun MediaThumbBox(
                             UriThumbCache.load(context, key, uri) { loaded -> bmp = loaded }
                         }
                     }
-                    if (bmp != null) {
+                    val safImgBmp = remember(bmp) { bmp?.asImageBitmap() }
+                    if (safImgBmp != null) {
                         Image(
-                            bitmap = bmp!!.asImageBitmap(),
+                            bitmap = safImgBmp,
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -892,12 +903,15 @@ fun MediaThumbBox(
                         )
                     }
                 } else {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val imgReq = remember(context, item.path, item.lastModified) {
+                        ImageRequest.Builder(context)
                             .data(item.file)
                             .size(320)
                             .crossfade(false)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imgReq,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -911,9 +925,10 @@ fun MediaThumbBox(
                         VideoThumbCache.load(context, item.file, item.uri) { loaded -> bmp = loaded }
                     }
                 }
-                if (bmp != null) {
+                val vidImgBmp = remember(bmp) { bmp?.asImageBitmap() }
+                if (vidImgBmp != null) {
                     Image(
-                        bitmap = bmp!!.asImageBitmap(),
+                        bitmap = vidImgBmp,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -925,8 +940,8 @@ fun MediaThumbBox(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xBB000000))
+                        .clip(GridShape4)
+                        .background(GridPlayBadgeBg)
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 ) {
                     Text("▶", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -940,9 +955,10 @@ fun MediaThumbBox(
                         ApkIconCache.load(context, item.file) { loaded -> apkBmp = loaded }
                     }
                 }
-                if (apkBmp != null) {
+                val apkImgBmp = remember(apkBmp) { apkBmp?.asImageBitmap() }
+                if (apkImgBmp != null) {
                     Image(
-                        bitmap = apkBmp!!.asImageBitmap(),
+                        bitmap = apkImgBmp,
                         contentDescription = item.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(0.76f)
@@ -984,25 +1000,40 @@ fun FileGridBody(
         items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("(Thư mục trống)", color = GridTextSub, fontSize = 12.sp)
         }
-        else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(cols),
-            modifier = Modifier
-                .fillMaxSize()
-                .gridPinchZoom(enabled = true, onPinchZoom = onPinchZoom),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(items, key = { it.path }) { item ->
-                val selection = LocalFileSelection.current
-                val curSort = LocalSortOrder.current
-                val topRecentPaths = remember(items, curSort) {
-                    if (curSort == SortOrder.NEWEST) items.sortedByDescending { it.lastModified }.take(5).map { it.path }
-                    else emptyList()
+        else -> {
+            val selection = LocalFileSelection.current
+            val curSort = LocalSortOrder.current
+            val topRecentPair = remember(items, curSort) {
+                if (curSort == SortOrder.NEWEST) {
+                    val top5 = ArrayList<FileItem>(6)
+                    for (it in items) {
+                        if (top5.size < 5 || it.lastModified > top5.last().lastModified) {
+                            var pos = top5.size
+                            while (pos > 0 && it.lastModified > top5[pos - 1].lastModified) pos--
+                            top5.add(pos, it)
+                            if (top5.size > 5) top5.removeAt(5)
+                        }
+                    }
+                    top5.mapTo(HashSet(8)) { it.path } to top5.firstOrNull()?.path
+                } else {
+                    emptySet<String>() to null
                 }
-                val selecting = selection.selectedPaths.isNotEmpty()
-                val isSelected = item.path in selection.selectedPaths
-                val isTopRecent = item.path in topRecentPaths
-                val isTop1Recent = topRecentPaths.firstOrNull() == item.path
+            }
+            val topRecentSet = topRecentPair.first
+            val top1RecentPath = topRecentPair.second
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(cols),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .gridPinchZoom(enabled = true, onPinchZoom = onPinchZoom),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(items, key = { it.path }, contentType = { if (it.isDir) "dir" else "file" }) { item ->
+                    val selecting = selection.selectedPaths.isNotEmpty()
+                    val isSelected = item.path in selection.selectedPaths
+                    val isTopRecent = item.path in topRecentSet
+                    val isTop1Recent = item.path == top1RecentPath
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1053,19 +1084,26 @@ fun FileGridBody(
                                 }
                             }
                         }
-                        Text(
-                            text = "⋮",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(3.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0x99000000))
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .clickable { onItemAction(item) }
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
+                                .semantics { contentDescription = "Tùy chọn ${item.name}" },
+                            contentAlignment = Alignment.TopEnd
+                        ) {
+                            Text(
+                                text = "⋮",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(3.dp)
+                                    .clip(GridShape4)
+                                    .background(GridMenuPillBg)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                     Text(
                         text = item.name,
@@ -1109,8 +1147,9 @@ fun FileGridBody(
                             overflow = TextOverflow.Ellipsis
                         )
                     } else {
+                        val sizeText = remember(item.size) { FileOps.formatSize(item.size) }
                         Text(
-                            text = FileOps.formatSize(item.size),
+                            text = sizeText,
                             color = GridTextSub,
                             fontSize = if (cols >= 4) 8.sp else 9.sp,
                             maxLines = 1,
@@ -1121,7 +1160,8 @@ fun FileGridBody(
             }
         }
     }
-}
+        }
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

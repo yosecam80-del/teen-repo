@@ -1,4 +1,7 @@
 package dev.bosz.localfm
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.defaultMinSize
 
 import android.content.Intent
 import android.net.Uri
@@ -985,7 +988,8 @@ fun LocalFmApp(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
@@ -1165,6 +1169,7 @@ fun LocalFmApp(
                 }
                 Row(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (mode != ViewMode.HOME) CardAlt.copy(alpha = 0.65f) else Color.Transparent)
                         .clickable {
@@ -1201,23 +1206,33 @@ fun LocalFmApp(
                             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
                         )
                     }
-                    Column {
-                        Text("Local FM", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-    text = "v" + (LocalContext.current.packageManager.getPackageInfo(
-        LocalContext.current.packageName,
-        0
-    ).versionName ?: ""),
-    color = AccentBlue,
-    fontSize = 10.5.sp,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis
-)
+                            text = "Local FM",
+                            color = TextMain,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val verCtx = LocalContext.current
+                        val appVersionLabel = remember(verCtx) {
+                            "v" + (runCatching {
+                                verCtx.packageManager.getPackageInfo(verCtx.packageName, 0).versionName
+                            }.getOrNull() ?: "")
+                        }
+                        Text(
+                            text = appVersionLabel,
+                            color = AccentBlue,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ModeChip(
@@ -2403,20 +2418,15 @@ private fun FileListRow(
     allItems: List<FileItem>,
     mediaOpener: (FileItem, List<FileItem>) -> Unit,
     onOpenDir: (File) -> Unit,
-    onItemAction: (FileItem) -> Unit
+    onItemAction: (FileItem) -> Unit,
+    isTopRecent: Boolean = false,
+    isTop1Recent: Boolean = false
 ) {
     val selection = LocalFileSelection.current
     val docOpener = LocalDocOpener.current
     val archiveOpener = LocalArchiveOpener.current
     val selecting = selection.selectedPaths.isNotEmpty()
     val isSelected = item.path in selection.selectedPaths
-    val curSort = LocalSortOrder.current
-    val topRecentPaths = remember(allItems, curSort) {
-        if (curSort == SortOrder.NEWEST) allItems.sortedByDescending { it.lastModified }.take(5).map { it.path }
-        else emptyList()
-    }
-    val isTopRecent = item.path in topRecentPaths
-    val isTop1Recent = topRecentPaths.firstOrNull() == item.path
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2493,30 +2503,38 @@ private fun FileListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = if (compact) {
+            val subtitle = remember(item.size, item.lastModified, item.isDir, item.zone, compact) {
+                if (compact) {
                     if (item.isDir) "${item.zone.label} • ${FileOps.formatTime(item.lastModified)}"
                     else "${item.zone.label} • ${FileOps.formatSize(item.size)} • ${FileOps.formatTime(item.lastModified)}"
                 } else {
                     if (item.isDir) FileOps.formatTime(item.lastModified)
                     else "${FileOps.formatSize(item.size)} • ${FileOps.formatTime(item.lastModified)}"
-                },
+                }
+            }
+            Text(
+                text = subtitle,
                 color = TextSub,
                 fontSize = if (compact) 9.sp else 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
-            text = "⋮",
-            color = TextSub,
-            fontSize = if (compact) 13.sp else 16.sp,
-            fontWeight = FontWeight.Bold,
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
+                .defaultMinSize(minWidth = 48.dp, minHeight = if (compact) 40.dp else 48.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .clickable { onItemAction(item) }
-                .padding(horizontal = 5.dp, vertical = 2.dp)
-        )
+                .semantics { contentDescription = "Tùy chọn ${item.name}" },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "⋮",
+                color = TextSub,
+                fontSize = if (compact) 13.sp else 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 
@@ -2525,20 +2543,28 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val isSearch = (label == "🔍")
     Box(
         modifier = Modifier
-            .emberGlassCard(
-                cornerRadius = if (isSearch) 18.dp else 11.dp,
-                glowIntensity = if (selected || isSearch) 0.45f else 0.14f,
-                selected = selected
-            )
-            .pressSpring(onClick = onClick)
-            .padding(horizontal = if (isSearch) 11.dp else 10.dp, vertical = 6.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .pressSpring(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            color = if (selected) FmTheme.c.accentCore else TextMain,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 40.dp)
+                .emberGlassCard(
+                    cornerRadius = if (isSearch) 18.dp else 11.dp,
+                    glowIntensity = if (selected || isSearch) 0.45f else 0.14f,
+                    selected = selected
+                )
+                .padding(horizontal = if (isSearch) 11.dp else 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) FmTheme.c.accentCore else TextMain,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 
@@ -2958,6 +2984,25 @@ private fun FileListBody(
         else -> {
             val dirs = remember(pane.items) { pane.items.filter { it.isDir } }
             val files = remember(pane.items) { pane.items.filter { !it.isDir } }
+            val curSort = LocalSortOrder.current
+            val topRecentPair = remember(pane.items, curSort) {
+                if (curSort == SortOrder.NEWEST) {
+                    val top5 = ArrayList<FileItem>(6)
+                    for (it in pane.items) {
+                        if (top5.size < 5 || it.lastModified > top5.last().lastModified) {
+                            var pos = top5.size
+                            while (pos > 0 && it.lastModified > top5[pos - 1].lastModified) pos--
+                            top5.add(pos, it)
+                            if (top5.size > 5) top5.removeAt(5)
+                        }
+                    }
+                    top5.mapTo(HashSet(8)) { it.path } to top5.firstOrNull()?.path
+                } else {
+                    emptySet<String>() to null
+                }
+            }
+            val topRecentSet = topRecentPair.first
+            val top1RecentPath = topRecentPair.second
             var showDirs by remember(pane.dir.path) { mutableStateOf(true) }
             var showFiles by remember(pane.dir.path) { mutableStateOf(true) }
             val renderItems = remember(pane.items, compact, dirs, files, showDirs, showFiles) {
@@ -2972,10 +3017,11 @@ private fun FileListBody(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 if (!compact && dirs.isNotEmpty() && files.isNotEmpty()) {
-                    item(key = "hdr_dirs") {
+                    item(key = "hdr_dirs", contentType = "header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(FmTheme.c.bg)
                                 .clickable { showDirs = !showDirs }
@@ -2993,14 +3039,19 @@ private fun FileListBody(
                         }
                     }
                     if (showDirs) {
-                        items(dirs, key = { it.path }) { item ->
-                            FileListRow(item, compact, pane.items, mediaOpener, onOpenDir, onItemAction)
+                        items(dirs, key = { it.path }, contentType = { "dir" }) { item ->
+                            FileListRow(
+                                item, compact, pane.items, mediaOpener, onOpenDir, onItemAction,
+                                isTopRecent = item.path in topRecentSet,
+                                isTop1Recent = item.path == top1RecentPath
+                            )
                         }
                     }
-                    item(key = "hdr_files") {
+                    item(key = "hdr_files", contentType = "header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(FmTheme.c.bg)
                                 .clickable { showFiles = !showFiles }
@@ -3018,13 +3069,21 @@ private fun FileListBody(
                         }
                     }
                     if (showFiles) {
-                        items(files, key = { it.path }) { item ->
-                            FileListRow(item, compact, pane.items, mediaOpener, onOpenDir, onItemAction)
+                        items(files, key = { it.path }, contentType = { "file" }) { item ->
+                            FileListRow(
+                                item, compact, pane.items, mediaOpener, onOpenDir, onItemAction,
+                                isTopRecent = item.path in topRecentSet,
+                                isTop1Recent = item.path == top1RecentPath
+                            )
                         }
                     }
                 } else {
-                    items(renderItems, key = { it.path }) { item ->
-                        FileListRow(item, compact, pane.items, mediaOpener, onOpenDir, onItemAction)
+                    items(renderItems, key = { it.path }, contentType = { if (it.isDir) "dir" else "file" }) { item ->
+                        FileListRow(
+                            item, compact, pane.items, mediaOpener, onOpenDir, onItemAction,
+                            isTopRecent = item.path in topRecentSet,
+                            isTop1Recent = item.path == top1RecentPath
+                        )
                     }
                 }
             }
@@ -3036,11 +3095,18 @@ private fun FileListBody(
 private fun SmallBtn(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .emberGlassCard(cornerRadius = 10.dp, glowIntensity = 0.12f, fillColor = FmTheme.c.surfaceElevated)
-            .pressSpring(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .pressSpring(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Text(label, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Box(
+            modifier = Modifier
+                .emberGlassCard(cornerRadius = 10.dp, glowIntensity = 0.12f, fillColor = FmTheme.c.surfaceElevated)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 

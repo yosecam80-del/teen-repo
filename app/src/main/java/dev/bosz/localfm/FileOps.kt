@@ -680,21 +680,37 @@ object FileOps {
         md.digest().joinToString("") { "%02x".format(it) }
     }
 
+    private val timeFormatter: java.time.format.DateTimeFormatter =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+
+    private fun fmtFixed1(value: Double, unit: String): String {
+        val scaled = kotlin.math.round(value * 10.0).toLong()
+        return "${scaled / 10L}.${kotlin.math.abs(scaled % 10L)} $unit"
+    }
+
+    private fun fmtFixed2(value: Double, unit: String): String {
+        val scaled = kotlin.math.round(value * 100.0).toLong()
+        val frac = kotlin.math.abs(scaled % 100L)
+        return if (frac < 10L) "${scaled / 100L}.0$frac $unit" else "${scaled / 100L}.$frac $unit"
+    }
+
     fun formatSize(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"
         val kb = bytes / 1024.0
-        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        if (kb < 1024.0) return fmtFixed1(kb, "KB")
         val mb = kb / 1024.0
-        if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
-        return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+        if (mb < 1024.0) return fmtFixed1(mb, "MB")
+        return fmtFixed2(mb / 1024.0, "GB")
     }
 
     fun formatGb(bytes: Long): String =
-        String.format(Locale.US, "%.1f GB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+        fmtFixed1(bytes.toDouble() / (1024.0 * 1024.0 * 1024.0), "GB")
 
     fun formatTime(millis: Long): String {
         if (millis <= 0L) return "-"
-        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(millis))
+        return java.time.Instant.ofEpochMilli(millis)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(timeFormatter)
     }
 
     private fun validateName(raw: String): String {

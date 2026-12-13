@@ -1,4 +1,5 @@
 package dev.bosz.localfm
+import androidx.compose.ui.draw.drawWithCache
 
 import android.content.Context
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -155,55 +156,58 @@ object FmTheme {
     }
 }
 
+private val BACKDROP_STARS = arrayOf(
+    floatArrayOf(0.16f, 0.11f, 1.4f),
+    floatArrayOf(0.28f, 0.08f, 1.0f),
+    floatArrayOf(0.74f, 0.15f, 1.3f),
+    floatArrayOf(0.88f, 0.24f, 0.9f),
+    floatArrayOf(0.11f, 0.56f, 1.1f),
+    floatArrayOf(0.91f, 0.68f, 1.3f),
+    floatArrayOf(0.23f, 0.84f, 1.0f)
+)
+
 fun Modifier.obsidianBackdrop(): Modifier {
     val pal = FmTheme.c
+    if (!pal.isObsidian) return this.background(pal.bg)
     return this
         .background(pal.bg)
-        .drawBehind {
-            if (!pal.isObsidian) return@drawBehind
+        .drawWithCache {
             val w = size.width
             val h = size.height
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        pal.accent.copy(alpha = 0.14f),
-                        pal.accentCrimson.copy(alpha = 0.06f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.86f, h * 0.07f),
-                    radius = w * 0.72f
+            val c1 = Offset(w * 0.86f, h * 0.07f)
+            val r1 = (w * 0.72f).coerceAtLeast(1f)
+            val b1 = Brush.radialGradient(
+                colors = listOf(
+                    pal.accent.copy(alpha = 0.14f),
+                    pal.accentCrimson.copy(alpha = 0.06f),
+                    Color.Transparent
                 ),
-                radius = w * 0.72f,
-                center = Offset(w * 0.86f, h * 0.07f)
+                center = c1,
+                radius = r1
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        pal.accentGold.copy(alpha = 0.07f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.14f, h * 0.92f),
-                    radius = w * 0.65f
+            val c2 = Offset(w * 0.14f, h * 0.92f)
+            val r2 = (w * 0.65f).coerceAtLeast(1f)
+            val b2 = Brush.radialGradient(
+                colors = listOf(
+                    pal.accentGold.copy(alpha = 0.07f),
+                    Color.Transparent
                 ),
-                radius = w * 0.65f,
-                center = Offset(w * 0.14f, h * 0.92f)
+                center = c2,
+                radius = r2
             )
-            // Cham sao Nhan Ma mo tinh te o nen sau
-            val stars = listOf(
-                Triple(0.16f, 0.11f, 1.4f),
-                Triple(0.28f, 0.08f, 1.0f),
-                Triple(0.74f, 0.15f, 1.3f),
-                Triple(0.88f, 0.24f, 0.9f),
-                Triple(0.11f, 0.56f, 1.1f),
-                Triple(0.91f, 0.68f, 1.3f),
-                Triple(0.23f, 0.84f, 1.0f)
-            )
-            for ((sx, sy, sr) in stars) {
-                drawCircle(
-                    color = pal.accentCore.copy(alpha = 0.18f),
-                    radius = sr.dp.toPx(),
-                    center = Offset(w * sx, h * sy)
-                )
+            val starColor = pal.accentCore.copy(alpha = 0.18f)
+            val starOffsets = Array(BACKDROP_STARS.size) { i ->
+                Offset(w * BACKDROP_STARS[i][0], h * BACKDROP_STARS[i][1])
+            }
+            val starRadii = FloatArray(BACKDROP_STARS.size) { i ->
+                BACKDROP_STARS[i][2].dp.toPx()
+            }
+            onDrawBehind {
+                drawCircle(brush = b1, radius = r1, center = c1)
+                drawCircle(brush = b2, radius = r2, center = c2)
+                for (i in starOffsets.indices) {
+                    drawCircle(color = starColor, radius = starRadii[i], center = starOffsets[i])
+                }
             }
         }
 }
@@ -233,26 +237,26 @@ fun Modifier.emberGlassCard(
         pal.isObsidian -> pal.border.copy(alpha = 0.85f)
         else -> pal.border
     }
-    return this
-        .drawBehind {
-            if (pal.isObsidian && (glowIntensity > 0.05f || selected)) {
-                val alpha = if (selected) 0.24f else (glowIntensity * 0.28f).coerceIn(0f, 0.26f)
-                val r = maxOf(size.width, size.height) * 0.68f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            pal.accent.copy(alpha = alpha),
-                            pal.accentCrimson.copy(alpha = alpha * 0.4f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.35f),
-                        radius = r
-                    ),
-                    radius = r,
-                    center = Offset(size.width * 0.5f, size.height * 0.35f)
-                )
+    val hasGlow = pal.isObsidian && (glowIntensity > 0.05f || selected)
+    val baseMod = if (hasGlow) {
+        val alpha = if (selected) 0.24f else (glowIntensity * 0.28f).coerceIn(0f, 0.26f)
+        val glowColors = listOf(
+            pal.accent.copy(alpha = alpha),
+            pal.accentCrimson.copy(alpha = alpha * 0.4f),
+            Color.Transparent
+        )
+        this.drawWithCache {
+            val r = (maxOf(size.width, size.height) * 0.68f).coerceAtLeast(1f)
+            val center = Offset(size.width * 0.5f, size.height * 0.35f)
+            val brush = Brush.radialGradient(colors = glowColors, center = center, radius = r)
+            onDrawBehind {
+                drawCircle(brush = brush, radius = r, center = center)
             }
         }
+    } else {
+        this
+    }
+    return baseMod
         .clip(shape)
         .background(
             brush = Brush.verticalGradient(
@@ -526,10 +530,10 @@ fun EmberCategoryGlyph(
             "ai" -> {
                 val star = Path().apply {
                     moveTo(w * 0.50f, h * 0.12f)
-                    quadraticBezierTo(w * 0.53f, h * 0.47f, w * 0.88f, h * 0.50f)
-                    quadraticBezierTo(w * 0.53f, h * 0.53f, w * 0.50f, h * 0.88f)
-                    quadraticBezierTo(w * 0.47f, h * 0.53f, w * 0.12f, h * 0.50f)
-                    quadraticBezierTo(w * 0.47f, h * 0.47f, w * 0.50f, h * 0.12f)
+                    quadraticTo(w * 0.53f, h * 0.47f, w * 0.88f, h * 0.50f)
+                    quadraticTo(w * 0.53f, h * 0.53f, w * 0.50f, h * 0.88f)
+                    quadraticTo(w * 0.47f, h * 0.53f, w * 0.12f, h * 0.50f)
+                    quadraticTo(w * 0.47f, h * 0.47f, w * 0.50f, h * 0.12f)
                     close()
                 }
                 drawPath(star, tint, style = stroke)
