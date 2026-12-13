@@ -75,6 +75,8 @@ object WhisperAsrEngine {
         private set
 
     private val loadLock = Any()
+    private val sessionRwLock = java.util.concurrent.locks.ReentrantReadWriteLock()
+    @Volatile private var lastUsedAtMs: Long = 0L
     @Volatile private var ortEnv: OrtEnvironment? = null
     @Volatile private var encSess: OrtSession? = null
     @Volatile private var decSess: OrtSession? = null
@@ -112,7 +114,7 @@ object WhisperAsrEngine {
 
     fun isModelReady(): Boolean = isModelDirReady(resolveModelDir())
 
-    fun unload() {
+    private fun closeSessionsLocked() {
         synchronized(loadLock) {
             runCatching { encSess?.close() }
             runCatching { decSess?.close() }
@@ -122,6 +124,32 @@ object WhisperAsrEngine {
             byteDecoder = null
             melFilters = null
             lastError = null
+        }
+    }
+
+    fun unload() {
+        sessionRwLock.writeLock().lock()
+        try {
+            closeSessionsLocked()
+        } finally {
+            sessionRwLock.writeLock().unlock()
+        }
+    }
+
+    fun unloadIfIdle(minIdleMs: Long = 0L): Boolean {
+        if (encSess == null && decSess == null) return false
+        if (minIdleMs > 0L && (System.currentTimeMillis() - lastUsedAtMs) < minIdleMs) return false
+        if (!sessionRwLock.writeLock().tryLock()) return false
+        return try {
+            if (minIdleMs > 0L && (System.currentTimeMillis() - lastUsedAtMs) < minIdleMs) {
+                false
+            } else {
+                val hadAny = encSess != null || decSess != null
+                closeSessionsLocked()
+                hadAny
+            }
+        } finally {
+            sessionRwLock.writeLock().unlock()
         }
     }
 
@@ -670,6 +698,9 @@ object WhisperAsrEngine {
      * Boc toan bo file Nhac/Video thanh danh sach doan loi kem moc giay.
      */
     fun transcribeMedia(context: Context, file: File?, uri: Uri?, maxSec: Int = MAX_DURATION_SEC): List<AudioAsrSegment> {
+        sessionRwLock.readLock().lock()
+        try {
+            lastUsedAtMs = System.currentTimeMillis()
         val segs = ArrayList<AudioAsrSegment>(16)
         val tags = extractMediaTags(context, file, uri)
         if (tags.isNotBlank()) segs.add(AudioAsrSegment(0L, "🎵 $tags"))
@@ -687,6 +718,10 @@ object WhisperAsrEngine {
             offset += CHUNK_SAMPLES
         }
         return segs
+            } finally {
+            lastUsedAtMs = System.currentTimeMillis()
+            sessionRwLock.readLock().unlock()
+        }
     }
 }
 

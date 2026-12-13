@@ -1,6 +1,7 @@
 package dev.bosz.localfm
 
 import android.content.ContentProvider
+import android.content.pm.ApplicationInfo
 import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
@@ -536,6 +537,13 @@ class DeepBridgeProvider : ContentProvider() {
         if (callingUid != 2000 && callingUid != 0) {
             throw SecurityException("Tu choi UID la ($callingUid) goi DeepBridgeProvider")
         }
+        val isProdMethod = (method == DeepBridgeProto.METHOD_REGISTER || method == DeepBridgeProto.METHOD_SELF_TEST)
+        if (!isProdMethod) {
+            val isDebuggable = ((context?.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            if (!isDebuggable) {
+                throw SecurityException("Method thu nghiem bi khoa tren ban Release: $method")
+            }
+        }
         return when (method) {
             DeepBridgeProto.METHOD_REGISTER -> {
                 val binder = extras?.getBinder(DeepBridgeProto.KEY_BINDER)
@@ -679,7 +687,7 @@ class DeepBridgeProvider : ContentProvider() {
             }
             "asr_test" -> {
                 val ctx = context ?: throw IllegalStateException("Thieu context")
-                val filePath = arg?.takeIf { it.isNotBlank() } ?: "/storage/emulated/0/Movies/TikTok/a6c5df5cbbe8b78e04fdcf643d9c2f0a.mp4"
+                val filePath = arg?.takeIf { it.isNotBlank() } ?: ""
                 val f = java.io.File(filePath)
                 val t0 = System.currentTimeMillis()
                 val segs = if (f.isFile) WhisperAsrEngine.transcribeMedia(ctx, f, null, maxSec = 70) else emptyList()
@@ -1002,12 +1010,45 @@ private class DeepBridgeService(
 
     private fun normalizePath(raw: String): String {
         val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains('\u0000')) {
+            throw SecurityException("Đường dẫn rỗng hoặc chứa ký tự không hợp lệ")
+        }
         val mapped = when {
             trimmed == "/sdcard" -> DeepBridgeProto.EXT_ROOT
             trimmed.startsWith("/sdcard/") -> DeepBridgeProto.EXT_ROOT + trimmed.removePrefix("/sdcard")
             else -> trimmed
         }
-        return runCatching { File(mapped).canonicalPath }.getOrElse { File(mapped).absolutePath }
+        if (!mapped.startsWith("/")) {
+            throw SecurityException("Đường dẫn phải là đường dẫn tuyệt đối")
+        }
+        val f = File(mapped)
+        return try {
+            if (f.exists()) {
+                f.canonicalPath
+            } else {
+                val tail = ArrayDeque<String>()
+                var cur: File? = f
+                while (cur != null && !cur.exists()) {
+                    val seg = cur.name
+                    if (seg.isEmpty() || seg == "." || seg == ".." || seg.contains('\u0000')) {
+                        throw SecurityException("Thành phần đường dẫn không hợp lệ: $seg")
+                    }
+                    tail.addFirst(seg)
+                    cur = cur.parentFile
+                }
+                val baseCanon = cur?.canonicalPath
+                    ?: throw SecurityException("Không xác định được thư mục gốc hợp lệ")
+                var acc = baseCanon.trimEnd('/')
+                for (seg in tail) {
+                    acc = "$acc/$seg"
+                }
+                acc.ifEmpty { "/" }
+            }
+        } catch (se: SecurityException) {
+            throw se
+        } catch (t: Throwable) {
+            throw SecurityException("Không chuẩn hóa được đường dẫn an toàn: ${t.message}")
+        }
     }
 
     private fun isInside(path: String, base: String): Boolean =
@@ -1267,10 +1308,21 @@ private class DeepBridgeService(
                         return@runCatching src.path
                     }
                     val target = uniqueTarget(dstDir, src.name, src.isDirectory)
+                    if (Files.isSymbolicLink(src.toPath())) {
+                        if (isMove && src.renameTo(target)) {
+                            return@runCatching target.path
+                        }
+                        throw IllegalStateException("Không hỗ trợ chép/dời liên kết mềm: ${src.name}")
+                    }
                     if (isMove && src.renameTo(target)) {
                         return@runCatching target.path
                     }
-                    copyRecursive(src, target)
+                    try {
+                        copyRecursive(src, target)
+                    } catch (t: Throwable) {
+                        runCatching { deleteRecursiveSafe(target) }
+                        throw t
+                    }
                     if (isMove && !deleteRecursiveSafe(src)) {
                         throw IllegalStateException("Đã chép nhưng không xóa được nguồn ${src.name}")
                     }

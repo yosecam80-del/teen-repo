@@ -356,7 +356,7 @@ class ContentFtsDb private constructor(context: Context) :
         val score: Int
     )
 
-    private val ftsWordSplitRegex = Regex("[^a-z0-9_]+")
+    private val ftsWordSplitRegex = Regex("[^a-z0-9]+")
     private val wsCollapseRegex = Regex("\\s+")
 
     @Synchronized
@@ -527,12 +527,11 @@ class ContentFtsDb private constructor(context: Context) :
             }
 
             if (matchWords.isNotEmpty()) {
+                if (subHits < matchWords.size) return
                 if (wholeHits == matchWords.size) {
                     lineScore += 65
-                } else if (subHits == matchWords.size) {
-                    lineScore += 35
                 } else {
-                    lineScore += wholeHits * 15 + subHits * 6
+                    lineScore += 35
                 }
                 // Kiem nhanh do gan (tat ca tu khoa nam trong cung cua so 240 ky tu quanh bestPos)
                 if (matchWords.size >= 2 && bestPos >= 0 && lineScore < 110) {
@@ -557,8 +556,8 @@ class ContentFtsDb private constructor(context: Context) :
 
         fun runTier(expr: String, tierBonus: Int, maxAdd: Int) {
             if (expr.isBlank() || seen.size >= poolLimit) return
-            val args = if (upper != null && pathPrefix != null) {
-                arrayOf(expr, pathPrefix, upper, maxAdd.toString())
+            val args = if (upper != null) {
+                arrayOf(expr, pathPrefix.orEmpty(), upper, maxAdd.toString())
             } else {
                 arrayOf(expr, maxAdd.toString())
             }

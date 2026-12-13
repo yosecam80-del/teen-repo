@@ -214,6 +214,8 @@ object Siglip2Engine {
     const val MODEL_DIR_PATH = "/storage/emulated/0/LocalFM/models/siglip2"
 
     private val initLock = Any()
+    private val sessionRwLock = java.util.concurrent.locks.ReentrantReadWriteLock()
+    @Volatile private var lastUsedAtMs: Long = 0L
 
     @Volatile private var envRef: OrtEnvironment? = null
     @Volatile private var tokenizer: GemmaBpeTokenizer? = null
@@ -295,7 +297,7 @@ object Siglip2Engine {
 
     fun isModelReady(): Boolean = isModelDirReady(resolveModelDir())
 
-    fun unload() {
+    private fun closeSessionsLocked() {
         synchronized(initLock) {
             runCatching { visionSession?.close() }
             runCatching { textSession?.close() }
@@ -305,6 +307,32 @@ object Siglip2Engine {
             lastError = null
         }
         synchronized(queryCacheLock) { queryCache.clear() }
+    }
+
+    fun unload() {
+        sessionRwLock.writeLock().lock()
+        try {
+            closeSessionsLocked()
+        } finally {
+            sessionRwLock.writeLock().unlock()
+        }
+    }
+
+    fun unloadIfIdle(minIdleMs: Long = 0L): Boolean {
+        if (visionSession == null && textSession == null && tokenizer == null) return false
+        if (minIdleMs > 0L && (System.currentTimeMillis() - lastUsedAtMs) < minIdleMs) return false
+        if (!sessionRwLock.writeLock().tryLock()) return false
+        return try {
+            if (minIdleMs > 0L && (System.currentTimeMillis() - lastUsedAtMs) < minIdleMs) {
+                false
+            } else {
+                val hadAny = visionSession != null || textSession != null || tokenizer != null
+                closeSessionsLocked()
+                hadAny
+            }
+        } finally {
+            sessionRwLock.writeLock().unlock()
+        }
     }
 
     private fun ensureVision(): OrtSession? {
@@ -419,6 +447,9 @@ object Siglip2Engine {
     }
 
     fun encodeBitmap(src: Bitmap): FloatArray? {
+        sessionRwLock.readLock().lock()
+        try {
+            lastUsedAtMs = System.currentTimeMillis()
         val env = ensureEnv() ?: return null
         val sess = ensureVision() ?: return null
         return try {
@@ -434,6 +465,10 @@ object Siglip2Engine {
         } catch (t: Throwable) {
             recordError("RunVision", t)
             null
+        }
+            } finally {
+            lastUsedAtMs = System.currentTimeMillis()
+            sessionRwLock.readLock().unlock()
         }
     }
 
@@ -490,6 +525,9 @@ object Siglip2Engine {
     }
 
     fun encodeBitmapsBatch(bitmaps: List<Bitmap>): List<FloatArray?> {
+        sessionRwLock.readLock().lock()
+        try {
+            lastUsedAtMs = System.currentTimeMillis()
         if (bitmaps.isEmpty()) return emptyList()
         if (bitmaps.size == 1) return listOf(encodeBitmap(bitmaps[0]))
         val env = ensureEnv() ?: return List(bitmaps.size) { null }
@@ -523,6 +561,10 @@ object Siglip2Engine {
         } catch (_: Throwable) {
             bitmaps.map { encodeBitmap(it) }
         }
+            } finally {
+            lastUsedAtMs = System.currentTimeMillis()
+            sessionRwLock.readLock().unlock()
+        }
     }
 
     fun isQueryCached(query: String): Boolean {
@@ -532,6 +574,9 @@ object Siglip2Engine {
     }
 
     fun encodeText(query: String): FloatArray? {
+        sessionRwLock.readLock().lock()
+        try {
+            lastUsedAtMs = System.currentTimeMillis()
         val key = query.trim().lowercase(Locale.ROOT)
         if (key.isEmpty()) return null
         synchronized(queryCacheLock) {
@@ -560,6 +605,10 @@ object Siglip2Engine {
         } catch (t: Throwable) {
             recordError("RunText", t)
             null
+        }
+            } finally {
+            lastUsedAtMs = System.currentTimeMillis()
+            sessionRwLock.readLock().unlock()
         }
     }
 }

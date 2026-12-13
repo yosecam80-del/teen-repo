@@ -2,6 +2,7 @@ package dev.bosz.localfm
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -36,11 +39,23 @@ data class ExternalOpenRequest(
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        private val uiVisible = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun isUiVisibleNow(): Boolean = uiVisible.get()
+    }
+
     private val hasStoragePerm = mutableStateOf(false)
     private val storageInfo = mutableStateOf(StorageInfo(0L, 1L, 0L, 0f))
     private val isInPipMode = mutableStateOf(false)
     private val termuxTreeUri = mutableStateOf<Uri?>(null)
     private val externalOpen = mutableStateOf<ExternalOpenRequest?>(null)
+    private val bgUnloadHandler = Handler(Looper.getMainLooper())
+    private val bgUnloadRunnable = Runnable {
+        if (!uiVisible.get() && !AiIndexService.isRunningNow() && !isInPipMode.value) {
+            Siglip2Engine.unloadIfIdle(minIdleMs = 0L)
+            WhisperAsrEngine.unloadIfIdle(minIdleMs = 0L)
+        }
+    }
 
     private val pickTermuxTree = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -118,9 +133,43 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        uiVisible.set(true)
+        bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+    }
+
     override fun onResume() {
         super.onResume()
         refreshState()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        uiVisible.set(false)
+        if (!isChangingConfigurations && !isInPipMode.value) {
+            bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+            bgUnloadHandler.postDelayed(bgUnloadRunnable, 4_000L)
+        }
+    }
+
+    override fun onDestroy() {
+        uiVisible.set(false)
+        bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            VideoThumbCache.trimMemory()
+            if (!AiIndexService.isRunningNow() && !isInPipMode.value) {
+                bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+                Siglip2Engine.unloadIfIdle(minIdleMs = 0L)
+                WhisperAsrEngine.unloadIfIdle(minIdleMs = 0L)
+            }
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

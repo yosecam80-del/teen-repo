@@ -171,7 +171,7 @@ class MediaOcrDb private constructor(context: Context) :
         return stale.size
     }
 
-    private val ocrWordSplitRegex = Regex("[^a-z0-9_]+")
+    private val ocrWordSplitRegex = Regex("[^a-z0-9]+")
     private val wsCollapseRegex = Regex("\\s+")
 
     private fun toOcrWords(s: String): List<String> =
@@ -260,7 +260,7 @@ class MediaOcrDb private constructor(context: Context) :
         }
         val baseWhere = ArrayList<String>(4)
         baseWhere.add("norm_text MATCH ?")
-        if (upper != null && pathPrefix != null) {
+        if (upper != null) {
             baseWhere.add("path >= ? AND path < ?")
         }
         if (includeImages && !includeVideos) {
@@ -278,8 +278,8 @@ class MediaOcrDb private constructor(context: Context) :
             if (expr.isBlank() || bestByPath.size >= poolLimit) return
             val args = ArrayList<String>(4)
             args.add(expr)
-            if (upper != null && pathPrefix != null) {
-                args.add(pathPrefix)
+            if (upper != null) {
+                args.add(pathPrefix.orEmpty())
                 args.add(upper)
             }
             args.add(maxRows.toString())
@@ -321,11 +321,8 @@ class MediaOcrDb private constructor(context: Context) :
                             }
                         }
                         if (matchWords.isNotEmpty()) {
-                            lineScore += when {
-                                wholeHits == matchWords.size -> 70
-                                subHits == matchWords.size -> 40
-                                else -> wholeHits * 15 + subHits * 6
-                            }
+                            if (subHits < matchWords.size) continue
+                            lineScore += if (wholeHits == matchWords.size) 70 else 40
                         }
                         val score = (tierBonus + lineScore.coerceAtLeast(15)).coerceIn(30, 240)
                         val prev = bestByPath[path]

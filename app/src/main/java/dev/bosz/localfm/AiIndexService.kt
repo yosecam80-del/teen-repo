@@ -48,6 +48,7 @@ class AiIndexService : Service() {
         if (!runningLoop.compareAndSet(false, true)) {
             return START_NOT_STICKY
         }
+        activeRunning.set(true)
 
         val appCtx = applicationContext
         Thread({
@@ -225,6 +226,11 @@ class AiIndexService : Service() {
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
                 runningLoop.set(false)
+                activeRunning.set(false)
+                if (!MainActivity.isUiVisibleNow()) {
+                    Siglip2Engine.unloadIfIdle(minIdleMs = 0L)
+                    WhisperAsrEngine.unloadIfIdle(minIdleMs = 0L)
+                }
                 stopCleanly()
             }
         }, "lfm-ai-bg-service").start()
@@ -326,6 +332,9 @@ class AiIndexService : Service() {
     }
 
     companion object {
+        private val activeRunning = AtomicBoolean(false)
+        fun isRunningNow(): Boolean = activeRunning.get()
+
         private const val CHANNEL_ID = "localfm_ai_index_bg"
         private const val NOTIF_ID = 3302
         private const val ACTION_STOP = "dev.bosz.localfm.ACTION_STOP_AI_BG"

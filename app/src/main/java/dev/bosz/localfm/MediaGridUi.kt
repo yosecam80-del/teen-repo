@@ -97,7 +97,11 @@ private data class FolderAlbum(
     val coverItem: FileItem?
 )
 
-private object VideoThumbCache {
+internal object VideoThumbCache {
+    private const val DISK_MAX_BYTES = 32L * 1024L * 1024L
+    private const val DISK_MAX_FILES = 600
+    private val diskWrites = java.util.concurrent.atomic.AtomicInteger(0)
+
     private val cache = object : LruCache<String, Bitmap>(48 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
@@ -107,6 +111,33 @@ private object VideoThumbCache {
     private val main = Handler(Looper.getMainLooper())
 
     fun getCached(path: String): Bitmap? = cache.get(path)
+
+    fun trimMemory() {
+        cache.evictAll()
+        failed.clear()
+    }
+
+    private fun pruneDiskCacheIfNeeded(dir: File) {
+        val n = diskWrites.incrementAndGet()
+        if (n != 1 && n % 40 != 0) return
+        runCatching {
+            val files = dir.listFiles()?.filter { it.isFile } ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (files.size <= DISK_MAX_FILES && totalBytes <= DISK_MAX_BYTES) return
+            val targetFiles = (DISK_MAX_FILES * 8) / 10
+            val targetBytes = (DISK_MAX_BYTES * 8L) / 10L
+            val sorted = files.sortedBy { it.lastModified() }
+            var remaining = files.size
+            for (f in sorted) {
+                if (remaining <= targetFiles && totalBytes <= targetBytes) break
+                val sz = f.length()
+                if (f.delete()) {
+                    totalBytes -= sz
+                    remaining--
+                }
+            }
+        }
+    }
 
     private fun diskFile(context: Context, file: File): File {
         val dir = File(context.cacheDir, "vthumbs")
@@ -140,6 +171,9 @@ private object VideoThumbCache {
             var bmp: Bitmap? = null
             if (dFile.isFile && dFile.length() > 0L) {
                 bmp = runCatching { BitmapFactory.decodeFile(dFile.path) }.getOrNull()
+                if (bmp != null) {
+                    runCatching { dFile.setLastModified(System.currentTimeMillis()) }
+                }
             }
             if (bmp == null) {
                 if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -170,6 +204,7 @@ private object VideoThumbCache {
                         dFile.outputStream().use { out ->
                             bmp.compress(Bitmap.CompressFormat.JPEG, 78, out)
                         }
+                        dFile.parentFile?.let { pruneDiskCacheIfNeeded(it) }
                     }
                 }
             }

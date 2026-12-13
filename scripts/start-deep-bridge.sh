@@ -23,7 +23,7 @@ if ! run_adbb_gate; then
   exit 1
 fi
 
-DEV="$(timeout 10 adb devices 2>&1 | tr -d '\r' | awk 'NR>1 && $2=="device"{print $1; exit}')"
+DEV="$(timeout 10 adb devices 2>&1 | tr -d '\r' | awk 'NR>1 && $2=="device" && $1 ~ /:5555$/ {print $1; exit}')"
 if [ -z "$DEV" ]; then
   echo "ERR: adbb xong nhung khong lay duoc thiet bi ADB o trang thai device."
   exit 1
