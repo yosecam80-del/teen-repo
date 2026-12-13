@@ -2,6 +2,10 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
+# DeepBridge UID 2000 daemon entry point (invoked via app_process64 outside Manifest)
+-keep class dev.bosz.localfm.DeepBridgeDaemon { *; }
+-keep class dev.bosz.localfm.DeepBridgeDaemon$* { *; }
+
 # ONNX Runtime JNI
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**

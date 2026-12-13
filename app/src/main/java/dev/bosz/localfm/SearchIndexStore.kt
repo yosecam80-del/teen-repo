@@ -275,6 +275,8 @@ class ContentFtsDb private constructor(context: Context) :
                     map[c.getString(0)] = c.getLong(1) to c.getLong(2)
                 }
             }
+        }.onFailure { e ->
+            android.util.Log.w("LocalFM", "ContentFtsDb.loadMetaMap: ${e.message}")
         }
         return map
     }
@@ -334,6 +336,8 @@ class ContentFtsDb private constructor(context: Context) :
                     if (p.startsWith(prefix) && p !in alivePaths) stale.add(p)
                 }
             }
+        }.onFailure { e ->
+            android.util.Log.w("LocalFM", "ContentFtsDb.pruneMissingPaths: ${e.message}")
         }
         if (stale.isEmpty()) return 0
         val db = writableDatabase
@@ -572,6 +576,8 @@ class ContentFtsDb private constructor(context: Context) :
                         evalAndAdd(path, norm, raw, tierBonus)
                     }
                 }
+            }.onFailure { e ->
+                android.util.Log.w("LocalFM", "ContentFtsDb.searchContent($expr): ${e.message}")
             }
         }
 
@@ -693,7 +699,9 @@ object ContentIndexer {
 
     private fun ensurePdfBox(context: Context) {
         if (pdfInit.compareAndSet(false, true)) {
-            runCatching { PDFBoxResourceLoader.init(context.applicationContext) }
+            runCatching { PDFBoxResourceLoader.init(context.applicationContext) }.onFailure { e ->
+                android.util.Log.w("LocalFM", "ContentIndexer.ensurePdfBox: ${e.message}")
+            }
         }
     }
 

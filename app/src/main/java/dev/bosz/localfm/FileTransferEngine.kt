@@ -1098,7 +1098,13 @@ object FileTransferEngine {
                             }
                         }
                     }
-                    workerPool.invokeAll(delTasks).forEach { runCatching { it.get() } }
+                    workerPool.invokeAll(delTasks).forEach { fut ->
+                        runCatching { fut.get() }.onFailure { e ->
+                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                            failCut.incrementAndGet()
+                            recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép")
+                        }
+                    }
                     ok += okCut.get()
                     fail += failCut.get()
                 } else {
@@ -1418,7 +1424,13 @@ object FileTransferEngine {
                             }
                         }
                     }
-                    workerPool.invokeAll(delTasks).forEach { runCatching { it.get() } }
+                    workerPool.invokeAll(delTasks).forEach { fut ->
+                        runCatching { fut.get() }.onFailure { e ->
+                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                            failCut.incrementAndGet()
+                            recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép vào Termux")
+                        }
+                    }
                     ok += okCut.get()
                     fail += failCut.get()
                 } else {
@@ -1673,7 +1685,13 @@ object FileTransferEngine {
                         }
                     }
                 }
-                workerPool.invokeAll(tasks).forEach { runCatching { it.get() } }
+                workerPool.invokeAll(tasks).forEach { fut ->
+                    runCatching { fut.get() }.onFailure { e ->
+                        val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                        failFast.incrementAndGet()
+                        recordErr(cause.message ?: "Lỗi dời tệp vùng sâu")
+                    }
+                }
                 ok += okFast.get()
                 fail += failFast.get()
             }
@@ -1761,7 +1779,13 @@ object FileTransferEngine {
                             }
                         }
                     }
-                    workerPool.invokeAll(delTasks).forEach { runCatching { it.get() } }
+                    workerPool.invokeAll(delTasks).forEach { fut ->
+                        runCatching { fut.get() }.onFailure { e ->
+                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                            failCut.incrementAndGet()
+                            recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép vào vùng sâu")
+                        }
+                    }
                     ok += okCut.get()
                     fail += failCut.get()
                 } else {
@@ -1853,7 +1877,13 @@ object FileTransferEngine {
                         }
                     }
                 }
-                workerPool.invokeAll(tasks).forEach { runCatching { it.get() } }
+                workerPool.invokeAll(tasks).forEach { fut ->
+                    runCatching { fut.get() }.onFailure { e ->
+                        val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                        failCount.incrementAndGet()
+                        recordErr(cause.message ?: "Lỗi xóa tệp vùng sâu")
+                    }
+                }
             }
 
             // Pha 3: Don thu muc rong tu sau ra nong theo tang song song 8 luong
@@ -1880,7 +1910,13 @@ object FileTransferEngine {
                             }
                         }
                     }
-                    workerPool.invokeAll(tasks).forEach { runCatching { it.get() } }
+                    workerPool.invokeAll(tasks).forEach { fut ->
+                        runCatching { fut.get() }.onFailure { e ->
+                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                            failCount.incrementAndGet()
+                            recordErr(cause.message ?: "Lỗi xóa thư mục vùng sâu")
+                        }
+                    }
                 }
             }
 
@@ -1941,7 +1977,13 @@ object FileTransferEngine {
                     }
                 }
             }
-            workerPool.invokeAll(tasks).forEach { runCatching { it.get() } }
+            workerPool.invokeAll(tasks).forEach { fut ->
+                runCatching { fut.get() }.onFailure { e ->
+                    val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                    failCount.incrementAndGet()
+                    firstErr.compareAndSet("", cause.message ?: "Lỗi xóa mục Termux")
+                }
+            }
             FolderMetaCache.invalidateAll()
             val summary = TransferSummary(
                 ok = okCount.get(),
