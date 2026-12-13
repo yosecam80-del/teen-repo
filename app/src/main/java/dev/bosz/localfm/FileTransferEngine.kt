@@ -1,5 +1,7 @@
 package dev.bosz.localfm
 
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -355,40 +357,73 @@ object FileTransferEngine {
     private const val MIN_VISIBLE_MS = 460L
     private const val MIN_DONE_HOLD_MS = 320L
 
+    private val workerSeq = AtomicInteger(0)
     private val coordPool = Executors.newFixedThreadPool(2)
-    private val workerPool = Executors.newFixedThreadPool(THREAD_COUNT)
+    private val workerPool = Executors.newFixedThreadPool(THREAD_COUNT) { r ->
+        Thread(r, "lfm-xfer-worker-${workerSeq.incrementAndGet()}").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private fun uniqueLocalTarget(destDir: File, name: String, isDir: Boolean): File {
+    private fun isOnWorkerThread(): Boolean =
+        Thread.currentThread().name.startsWith("lfm-xfer-worker-")
+
+    private fun deletePathNoFollow(f: File): Boolean = try {
+        Files.deleteIfExists(f.toPath())
+    } catch (_: Exception) {
+        f.delete()
+    }
+
+    private fun uniqueLocalTarget(
+        destDir: File,
+        name: String,
+        isDir: Boolean,
+        reservedLower: MutableSet<String>? = null
+    ): File {
+        fun isTaken(cand: File): Boolean {
+            val low = cand.name.lowercase(Locale.ROOT)
+            if (reservedLower != null && low in reservedLower) return true
+            return FileOps.existsNoFollow(cand)
+        }
         val direct = File(destDir, name)
-        if (!direct.exists()) return direct
+        if (!isTaken(direct)) {
+            reservedLower?.add(direct.name.lowercase(Locale.ROOT))
+            return direct
+        }
         val dot = if (!isDir) name.lastIndexOf('.') else -1
         val stem = if (dot > 0) name.substring(0, dot) else name
         val ext = if (dot > 0) name.substring(dot) else ""
         for (i in 1..9999) {
             val cand = File(destDir, "$stem ($i)$ext")
-            if (!cand.exists()) return cand
+            if (!isTaken(cand)) {
+                reservedLower?.add(cand.name.lowercase(Locale.ROOT))
+                return cand
+            }
         }
         error("Quá nhiều tệp trùng tên trong thư mục đích")
     }
 
-    private fun uniqueDeepChildPath(parentDirPath: String, existingNames: MutableSet<String>, rawName: String, isDir: Boolean): Pair<String, String> {
+    private fun uniqueDeepChildPath(
+        parentDirPath: String,
+        existingLower: MutableSet<String>,
+        rawName: String,
+        isDir: Boolean
+    ): Pair<String, String> {
         var cand = rawName
-        if (cand in existingNames) {
+        if (cand.lowercase(Locale.ROOT) in existingLower) {
             val dot = if (!isDir) rawName.lastIndexOf('.') else -1
             val stem = if (dot > 0) rawName.substring(0, dot) else rawName
             val ext = if (dot > 0) rawName.substring(dot) else ""
             var found: String? = null
             for (i in 1..999) {
                 val next = "${stem}_$i$ext"
-                if (next !in existingNames) {
+                if (next.lowercase(Locale.ROOT) !in existingLower) {
                     found = next
                     break
                 }
             }
             cand = found ?: error("Quá nhiều tệp trùng tên trong thư mục đích")
         }
-        existingNames.add(cand)
+        existingLower.add(cand.lowercase(Locale.ROOT))
         return cand to File(parentDirPath, cand).path
     }
 
@@ -524,17 +559,18 @@ object FileTransferEngine {
         cancelFlag: AtomicBoolean,
         emitter: ProgressEmitter?
     ): Boolean {
-        if (!root.exists()) return true
-        if (isProtectedRoot(root)) return false
-        if (!root.isDirectory) {
+        if (!FileOps.existsNoFollow(root)) return true
+        if (FileOps.isSymlink(root) || !FileOps.isDirectoryNoFollow(root)) {
+            if (!FileOps.isSymlink(root) && isProtectedRoot(root)) return false
             emitter?.currentItem?.set(root.name)
-            val ok = root.delete()
+            val ok = deletePathNoFollow(root) || !FileOps.existsNoFollow(root)
             if (ok) {
                 emitter?.doneItems?.incrementAndGet()
                 emitter?.emit()
             }
             return ok
         }
+        if (isProtectedRoot(root)) return false
         val files = ArrayList<File>()
         val dirs = ArrayList<File>()
         val stack = ArrayDeque<File>()
@@ -543,70 +579,91 @@ object FileTransferEngine {
             if (cancelFlag.get()) return false
             val cur = stack.removeLast()
             dirs.add(cur)
-            val kids = cur.listFiles() ?: continue
+            val kids = cur.listFiles() ?: return false
             for (k in kids) {
-                if (k.isDirectory) stack.add(k) else files.add(k)
+                if (FileOps.isDirectoryNoFollow(k)) stack.add(k) else files.add(k)
             }
         }
+        val runSequential = isOnWorkerThread()
         if (files.isNotEmpty()) {
-            val chunkSize = ((files.size + THREAD_COUNT - 1) / THREAD_COUNT).coerceAtLeast(1)
-            val tasks = files.chunked(chunkSize).map { batch ->
-                Callable<Boolean> {
-                    emitter?.enterWorker()
-                    try {
-                        var allOk = true
-                        for (f in batch) {
-                            if (cancelFlag.get()) return@Callable false
-                            emitter?.currentItem?.set(f.name)
-                            if (!f.delete() && f.exists()) allOk = false
-                            emitter?.doneItems?.incrementAndGet()
-                            emitter?.emit()
+            if (runSequential) {
+                for (f in files) {
+                    if (cancelFlag.get()) return false
+                    emitter?.currentItem?.set(f.name)
+                    if (!deletePathNoFollow(f) && FileOps.existsNoFollow(f)) return false
+                    emitter?.doneItems?.incrementAndGet()
+                    emitter?.emit()
+                }
+            } else {
+                val chunkSize = ((files.size + THREAD_COUNT - 1) / THREAD_COUNT).coerceAtLeast(1)
+                val tasks = files.chunked(chunkSize).map { batch ->
+                    Callable<Boolean> {
+                        emitter?.enterWorker()
+                        try {
+                            var allOk = true
+                            for (f in batch) {
+                                if (cancelFlag.get()) return@Callable false
+                                emitter?.currentItem?.set(f.name)
+                                if (!deletePathNoFollow(f) && FileOps.existsNoFollow(f)) allOk = false
+                                emitter?.doneItems?.incrementAndGet()
+                                emitter?.emit()
+                            }
+                            allOk
+                        } finally {
+                            emitter?.exitWorker()
                         }
-                        allOk
-                    } finally {
-                        emitter?.exitWorker()
                     }
                 }
+                val futures = workerPool.invokeAll(tasks)
+                var okAll = true
+                for (ft in futures) {
+                    if (!runCatching { ft.get() }.getOrDefault(false)) okAll = false
+                }
+                if (!okAll || cancelFlag.get()) return false
             }
-            val futures = workerPool.invokeAll(tasks)
-            var okAll = true
-            for (ft in futures) {
-                if (!runCatching { ft.get() }.getOrDefault(false)) okAll = false
-            }
-            if (!okAll || cancelFlag.get()) return false
         }
         val byDepth = dirs.groupBy { it.path.count { ch -> ch == File.separatorChar } }
             .entries.sortedByDescending { it.key }
         for ((_, levelDirs) in byDepth) {
             if (cancelFlag.get()) return false
-            val chunkSize = ((levelDirs.size + THREAD_COUNT - 1) / THREAD_COUNT).coerceAtLeast(1)
-            val tasks = levelDirs.chunked(chunkSize).map { batch ->
-                Callable<Boolean> {
-                    emitter?.enterWorker()
-                    try {
-                        var ok = true
-                        for (d in batch) {
-                            if (cancelFlag.get()) return@Callable false
-                            if (!d.delete() && d.exists()) ok = false
-                            emitter?.doneItems?.incrementAndGet()
-                            emitter?.emit()
+            if (runSequential) {
+                for (d in levelDirs) {
+                    if (cancelFlag.get()) return false
+                    if (!deletePathNoFollow(d) && FileOps.existsNoFollow(d)) return false
+                    emitter?.doneItems?.incrementAndGet()
+                    emitter?.emit()
+                }
+            } else {
+                val chunkSize = ((levelDirs.size + THREAD_COUNT - 1) / THREAD_COUNT).coerceAtLeast(1)
+                val tasks = levelDirs.chunked(chunkSize).map { batch ->
+                    Callable<Boolean> {
+                        emitter?.enterWorker()
+                        try {
+                            var ok = true
+                            for (d in batch) {
+                                if (cancelFlag.get()) return@Callable false
+                                if (!deletePathNoFollow(d) && FileOps.existsNoFollow(d)) ok = false
+                                emitter?.doneItems?.incrementAndGet()
+                                emitter?.emit()
+                            }
+                            ok
+                        } finally {
+                            emitter?.exitWorker()
                         }
-                        ok
-                    } finally {
-                        emitter?.exitWorker()
                     }
                 }
-            }
-            val futures = workerPool.invokeAll(tasks)
-            for (ft in futures) {
-                if (!runCatching { ft.get() }.getOrDefault(false)) return false
+                val futures = workerPool.invokeAll(tasks)
+                for (ft in futures) {
+                    if (!runCatching { ft.get() }.getOrDefault(false)) return false
+                }
             }
         }
-        return !root.exists()
+        return !FileOps.existsNoFollow(root)
     }
 
     fun runDeleteLocal(
         targets: List<File>,
+        context: Context? = null,
         onProgress: (TransferProgress) -> Unit,
         onBeforeDismiss: (() -> Unit)? = null,
         onDone: (TransferSummary) -> Unit
@@ -614,37 +671,50 @@ object FileTransferEngine {
         val cancelFlag = AtomicBoolean(false)
         val handle = TransferHandle(cancelFlag)
         val emitter = ProgressEmitter(TransferKind.DELETE, "Bộ nhớ máy", cancelFlag, onProgress)
+        val appCtx = context?.applicationContext
         emitter.emit(scanning = true, force = true)
 
         coordPool.execute {
             val allFiles = ArrayList<File>()
             val allDirs = ArrayList<File>()
+            val seenPaths = HashSet<String>()
+            val scannedPaths = Collections.synchronizedSet(LinkedHashSet<String>())
             var fail = 0
             var firstErr = ""
 
             for (t in targets) {
                 if (cancelFlag.get()) break
-                if (!t.exists()) continue
-                if (isProtectedRoot(t)) {
+                if (!FileOps.existsNoFollow(t)) continue
+                val tIsLink = FileOps.isSymlink(t)
+                if (!tIsLink && isProtectedRoot(t)) {
                     fail++
                     if (firstErr.isEmpty()) firstErr = "Không được xóa thư mục gốc"
                     continue
                 }
-                if (!t.isDirectory) {
-                    allFiles.add(t)
-                    emitter.totalItems.incrementAndGet()
+                if (tIsLink || !FileOps.isDirectoryNoFollow(t)) {
+                    if (seenPaths.add(t.path)) {
+                        allFiles.add(t)
+                        emitter.totalItems.incrementAndGet()
+                    }
                 } else {
                     val stack = ArrayDeque<File>()
                     stack.add(t)
                     while (stack.isNotEmpty() && !cancelFlag.get()) {
                         val cur = stack.removeLast()
+                        if (!seenPaths.add(cur.path)) continue
                         allDirs.add(cur)
                         emitter.totalItems.incrementAndGet()
                         emitter.currentItem.set("Đang quét: ${cur.name}")
                         emitter.emit(scanning = true)
-                        val kids = cur.listFiles() ?: continue
+                        val kids = cur.listFiles()
+                        if (kids == null) {
+                            if (firstErr.isEmpty()) firstErr = "Không đọc được thư mục ${cur.name}"
+                            continue
+                        }
                         for (k in kids) {
-                            if (k.isDirectory) stack.add(k) else {
+                            if (FileOps.isDirectoryNoFollow(k)) {
+                                stack.add(k)
+                            } else if (seenPaths.add(k.path)) {
                                 allFiles.add(k)
                                 emitter.totalItems.incrementAndGet()
                             }
@@ -665,8 +735,11 @@ object FileTransferEngine {
                             for (f in batch) {
                                 if (cancelFlag.get()) break
                                 emitter.currentItem.set(f.name)
-                                if (!f.delete() && f.exists() && err == null) {
+                                val delOk = deletePathNoFollow(f) || !FileOps.existsNoFollow(f)
+                                if (!delOk && err == null) {
                                     err = "Không xóa được ${f.name}"
+                                } else if (delOk && scannedPaths.size < 128) {
+                                    scannedPaths.add(f.path)
                                 }
                                 emitter.doneItems.incrementAndGet()
                                 emitter.emit()
@@ -698,7 +771,7 @@ object FileTransferEngine {
                                 for (d in batch) {
                                     if (cancelFlag.get()) break
                                     emitter.currentItem.set(d.name)
-                                    if (!d.delete() && d.exists() && err == null) {
+                                    if (!deletePathNoFollow(d) && FileOps.existsNoFollow(d) && err == null) {
                                         err = "Không xóa được thư mục ${d.name}"
                                     }
                                     emitter.doneItems.incrementAndGet()
@@ -720,12 +793,13 @@ object FileTransferEngine {
 
             var okRoots = 0
             for (t in targets) {
-                if (isProtectedRoot(t)) continue
-                if (!t.exists()) okRoots++ else {
+                if (!FileOps.isSymlink(t) && isProtectedRoot(t)) continue
+                if (!FileOps.existsNoFollow(t)) okRoots++ else {
                     fail++
                     if (firstErr.isEmpty()) firstErr = "Không xóa hết ${t.name}"
                 }
             }
+            FileOps.scanMediaPaths(appCtx, scannedPaths)
             FolderMetaCache.invalidateAll()
             val summary = TransferSummary(
                 ok = okRoots,
@@ -773,8 +847,12 @@ object FileTransferEngine {
                 }
             }
             completed = true
+            val lm = src.lastModified()
+            if (lm > 0L) dst.setLastModified(lm)
         } finally {
-            if (!completed) runCatching { dst.delete() }
+            if (!completed) {
+                try { dst.delete() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -831,6 +909,11 @@ object FileTransferEngine {
             }
 
             val destCanon = runCatching { destDir.canonicalPath }.getOrElse { destDir.path }
+            val reservedTopLower = HashSet<String>()
+            val scannedPaths = Collections.synchronizedSet(LinkedHashSet<String>())
+            fun markScan(path: String?) {
+                if (!path.isNullOrBlank() && scannedPaths.size < 128) scannedPaths.add(path)
+            }
 
             // Pha 1: Quet va gom phang tat ca tep tu ca 3 vung vao 1 ro chung
             for (entry in entries) {
@@ -838,12 +921,18 @@ object FileTransferEngine {
                 when (entry) {
                     is ClipboardItem.Local -> {
                         val src = File(entry.path)
-                        if (!src.exists()) {
+                        if (!FileOps.existsNoFollow(src)) {
                             fail++
                             recordErr("Không tìm thấy ${src.name}")
                             continue
                         }
-                        if (src.isDirectory && isSameOrSubPath(src, destDir)) {
+                        if (FileOps.isSymlink(src)) {
+                            fail++
+                            recordErr("Bỏ qua liên kết tượng trưng (${src.name})")
+                            continue
+                        }
+                        val srcIsDir = FileOps.isDirectoryNoFollow(src)
+                        if (srcIsDir && isSameOrSubPath(src, destDir)) {
                             fail++
                             recordErr("Không thể dán thư mục vào chính nó (${src.name})")
                             continue
@@ -853,7 +942,7 @@ object FileTransferEngine {
                             skipped++
                             continue
                         }
-                        val targetRootRes = runCatching { uniqueLocalTarget(destDir, src.name, src.isDirectory) }
+                        val targetRootRes = runCatching { uniqueLocalTarget(destDir, src.name, srcIsDir, reservedTopLower) }
                         if (targetRootRes.isFailure) {
                             fail++
                             recordErr(targetRootRes.exceptionOrNull()?.message ?: "Lỗi tên đích")
@@ -862,6 +951,8 @@ object FileTransferEngine {
                         val targetRoot = targetRootRes.getOrThrow()
                         if (mode == ClipboardMode.CUT && src.renameTo(targetRoot)) {
                             ok++
+                            markScan(src.path)
+                            markScan(targetRoot.path)
                             emitter.totalItems.incrementAndGet()
                             emitter.doneItems.incrementAndGet()
                             emitter.currentItem.set(src.name)
@@ -870,20 +961,38 @@ object FileTransferEngine {
                         }
                         val tracker = EntryTracker(localRoot = src)
                         trackers.add(tracker)
-                        if (src.isDirectory) {
-                            targetRoot.mkdirs()
+                        if (srcIsDir) {
+                            if (!targetRoot.exists() && !targetRoot.mkdirs()) {
+                                tracker.failed.set(true)
+                                recordErr("Không tạo được thư mục ${targetRoot.name}")
+                                continue
+                            }
                             val stack = ArrayDeque<Pair<File, File>>()
                             stack.add(src to targetRoot)
                             while (stack.isNotEmpty() && !cancelFlag.get()) {
                                 val (sDir, dDir) = stack.removeLast()
-                                if (!dDir.exists()) dDir.mkdirs()
+                                if (!dDir.exists() && !dDir.mkdirs()) {
+                                    tracker.failed.set(true)
+                                    recordErr("Không tạo được thư mục ${dDir.name}")
+                                    break
+                                }
                                 emitter.currentItem.set("Đang quét: ${sDir.name}")
                                 emitter.emit(scanning = true)
-                                val kids = sDir.listFiles() ?: continue
+                                val kids = sDir.listFiles()
+                                if (kids == null) {
+                                    tracker.failed.set(true)
+                                    recordErr("Không đọc được thư mục ${sDir.name}")
+                                    continue
+                                }
                                 for (k in kids) {
+                                    if (FileOps.isSymlink(k)) continue
                                     val dstChild = File(dDir, k.name)
-                                    if (k.isDirectory) {
-                                        dstChild.mkdirs()
+                                    if (FileOps.isDirectoryNoFollow(k)) {
+                                        if (!dstChild.exists() && !dstChild.mkdirs()) {
+                                            tracker.failed.set(true)
+                                            recordErr("Không tạo được thư mục ${dstChild.name}")
+                                            continue
+                                        }
                                         stack.add(k to dstChild)
                                     } else {
                                         allJobs.add(LocalTransferJob(tracker, k.name, dstChild, localSrc = k))
@@ -901,7 +1010,7 @@ object FileTransferEngine {
 
                     is ClipboardItem.Saf -> {
                         val sItem = entry.item
-                        val targetRootRes = runCatching { uniqueLocalTarget(destDir, sItem.name, sItem.isDir) }
+                        val targetRootRes = runCatching { uniqueLocalTarget(destDir, sItem.name, sItem.isDir, reservedTopLower) }
                         if (targetRootRes.isFailure) {
                             fail++
                             recordErr(targetRootRes.exceptionOrNull()?.message ?: "Lỗi tên đích")
@@ -951,7 +1060,7 @@ object FileTransferEngine {
                     }
 
                     is ClipboardItem.Deep -> {
-                        val targetRootRes = runCatching { uniqueLocalTarget(destDir, entry.name, entry.isDir) }
+                        val targetRootRes = runCatching { uniqueLocalTarget(destDir, entry.name, entry.isDir, reservedTopLower) }
                         if (targetRootRes.isFailure) {
                             fail++
                             recordErr(targetRootRes.exceptionOrNull()?.message ?: "Lỗi tên đích")
@@ -1049,6 +1158,7 @@ object FileTransferEngine {
                                         }
                                     }
                                 }
+                                markScan(j.dst.path)
                                 emitter.doneItems.incrementAndGet()
                                 emitter.emit()
                             }
@@ -1067,7 +1177,7 @@ object FileTransferEngine {
                 }
             }
 
-            // Pha 3: Chot ket qua & xoa nguon song song neu la CUT
+            // Pha 3: Chot ket qua & xoa nguon neu la CUT (tach localRoot khoi workerPool tranh deadlock)
             val cutTrackers = trackers.filter { !it.failed.get() }
             fail += trackers.count { it.failed.get() }
 
@@ -1075,34 +1185,51 @@ object FileTransferEngine {
                 if (mode == ClipboardMode.CUT) {
                     val okCut = AtomicInteger(0)
                     val failCut = AtomicInteger(0)
-                    val delTasks = cutTrackers.map { tr ->
-                        Callable<Unit> {
-                            emitter.enterWorker()
-                            try {
-                                val delOk = when {
-                                    tr.localRoot != null -> deleteLocalTreeParallel(tr.localRoot, cancelFlag, null)
-                                    tr.safRoot != null -> {
-                                        val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
-                                        if (d) deletedSafIds.add(tr.safRoot.docId)
-                                        d
-                                    }
-                                    tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
-                                    else -> true
-                                }
-                                if (delOk) okCut.incrementAndGet() else {
-                                    failCut.incrementAndGet()
-                                    recordErr("Đã chép nhưng không xóa được nguồn")
-                                }
-                            } finally {
-                                emitter.exitWorker()
-                            }
+                    val localCuts = cutTrackers.filter { it.localRoot != null }
+                    val remoteCuts = cutTrackers.filter { it.localRoot == null }
+
+                    for (tr in localCuts) {
+                        if (cancelFlag.get()) break
+                        val lr = tr.localRoot ?: continue
+                        val delOk = deleteLocalTreeParallel(lr, cancelFlag, null)
+                        if (delOk) {
+                            okCut.incrementAndGet()
+                            markScan(lr.path)
+                        } else {
+                            failCut.incrementAndGet()
+                            recordErr("Đã chép nhưng không xóa được nguồn")
                         }
                     }
-                    workerPool.invokeAll(delTasks).forEach { fut ->
-                        runCatching { fut.get() }.onFailure { e ->
-                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
-                            failCut.incrementAndGet()
-                            recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép")
+
+                    if (!cancelFlag.get() && remoteCuts.isNotEmpty()) {
+                        val delTasks = remoteCuts.map { tr ->
+                            Callable<Unit> {
+                                emitter.enterWorker()
+                                try {
+                                    val delOk = when {
+                                        tr.safRoot != null -> {
+                                            val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
+                                            if (d) deletedSafIds.add(tr.safRoot.docId)
+                                            d
+                                        }
+                                        tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
+                                        else -> true
+                                    }
+                                    if (delOk) okCut.incrementAndGet() else {
+                                        failCut.incrementAndGet()
+                                        recordErr("Đã chép nhưng không xóa được nguồn")
+                                    }
+                                } finally {
+                                    emitter.exitWorker()
+                                }
+                            }
+                        }
+                        workerPool.invokeAll(delTasks).forEach { fut ->
+                            runCatching { fut.get() }.onFailure { e ->
+                                val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                                failCut.incrementAndGet()
+                                recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép")
+                            }
                         }
                     }
                     ok += okCut.get()
@@ -1112,6 +1239,7 @@ object FileTransferEngine {
                 }
             }
 
+            FileOps.scanMediaPaths(appCtx, scannedPaths)
             FolderMetaCache.invalidateAll()
             val summary = TransferSummary(
                 ok = ok,
@@ -1207,16 +1335,21 @@ object FileTransferEngine {
                 when (entry) {
                     is ClipboardItem.Local -> {
                         val src = File(entry.path)
-                        if (!src.exists()) {
+                        if (!FileOps.existsNoFollow(src)) {
                             fail++
                             recordErr("Không tìm thấy ${src.name}")
+                            continue
+                        }
+                        if (FileOps.isSymlink(src)) {
+                            fail++
+                            recordErr("Bỏ qua liên kết tượng trưng (${src.name})")
                             continue
                         }
                         val tracker = SafEntryTracker(localRoot = src)
                         val jobs = ArrayList<SafWriteJob>()
                         val prepRes = runCatching {
                             val topName = TermuxSafOps.uniqueSafName(appCtx, dest.treeUri, dest.docId, src.name)
-                            if (src.isDirectory) {
+                            if (FileOps.isDirectoryNoFollow(src)) {
                                 val topDocId = createSafDir(dest.docId, topName)
                                 val stack = ArrayDeque<Pair<File, String>>()
                                 stack.add(src to topDocId)
@@ -1224,9 +1357,10 @@ object FileTransferEngine {
                                     val (sDir, dDocId) = stack.removeLast()
                                     emitter.currentItem.set("Đang chuẩn bị: ${sDir.name}")
                                     emitter.emit(scanning = true)
-                                    val kids = sDir.listFiles() ?: continue
+                                    val kids = sDir.listFiles() ?: error("Không đọc được thư mục ${sDir.name}")
                                     for (k in kids) {
-                                        if (k.isDirectory) {
+                                        if (FileOps.isSymlink(k)) continue
+                                        if (FileOps.isDirectoryNoFollow(k)) {
                                             val subDocId = createSafDir(dDocId, k.name)
                                             stack.add(k to subDocId)
                                         } else {
@@ -1350,16 +1484,23 @@ object FileTransferEngine {
 
             emitter.emit(scanning = false, force = true)
 
-            // Pha 2: Bom du lieu song song 8 luong THAT cho toan bo Uri dich
-            if (!cancelFlag.get() && allJobs.isNotEmpty()) {
+            // Pha 2: Bom du lieu song song 8 luong THAT cho toan bo Uri dich (don tep 0-byte neu huy/loi)
+            if (cancelFlag.get() && allJobs.isNotEmpty()) {
+                for (j in allJobs) {
+                    j.tracker.failed.set(true)
+                    try { DocumentsContract.deleteDocument(appCtx.contentResolver, j.destUri) } catch (_: Exception) {}
+                }
+            } else if (!cancelFlag.get() && allJobs.isNotEmpty()) {
                 val tasks = allJobs.map { j ->
                     Callable<Unit> {
                         if (cancelFlag.get()) {
                             j.tracker.failed.set(true)
+                            try { DocumentsContract.deleteDocument(appCtx.contentResolver, j.destUri) } catch (_: Exception) {}
                             return@Callable
                         }
                         emitter.enterWorker()
                         try {
+                            var completed = false
                             val r = runCatching {
                                 emitter.currentItem.set(j.name)
                                 val inpStream = when {
@@ -1376,8 +1517,12 @@ object FileTransferEngine {
                                         copyStreamChunked(inp, out, cancelFlag, emitter)
                                     } ?: error("Không ghi được ${j.name} vào Termux")
                                 }
+                                completed = true
                                 emitter.doneItems.incrementAndGet()
                                 emitter.emit()
+                            }
+                            if (!completed) {
+                                try { DocumentsContract.deleteDocument(appCtx.contentResolver, j.destUri) } catch (_: Exception) {}
                             }
                             if (r.isFailure) {
                                 j.tracker.failed.set(true)
@@ -1393,42 +1538,60 @@ object FileTransferEngine {
                 }
             }
 
-            // Pha 3: Chot & xoa nguon song song neu CUT
+            // Pha 3: Chot & xoa nguon neu CUT (tach localRoot khoi workerPool tranh deadlock)
             val okTrackers = trackers.filter { !it.failed.get() }
             fail += trackers.count { it.failed.get() }
+            val deletedLocalPaths = ArrayList<String>()
 
             if (!cancelFlag.get() && okTrackers.isNotEmpty()) {
                 if (mode == ClipboardMode.CUT) {
                     val okCut = AtomicInteger(0)
                     val failCut = AtomicInteger(0)
-                    val delTasks = okTrackers.map { tr ->
-                        Callable<Unit> {
-                            emitter.enterWorker()
-                            try {
-                                val delOk = when {
-                                    tr.localRoot != null -> deleteLocalTreeParallel(tr.localRoot, cancelFlag, null)
-                                    tr.safRoot != null -> {
-                                        val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
-                                        if (d) deletedSafIds.add(tr.safRoot.docId)
-                                        d
-                                    }
-                                    tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
-                                    else -> true
-                                }
-                                if (delOk) okCut.incrementAndGet() else {
-                                    failCut.incrementAndGet()
-                                    recordErr("Đã chép vào Termux nhưng không xóa được nguồn")
-                                }
-                            } finally {
-                                emitter.exitWorker()
-                            }
+                    val localCuts = okTrackers.filter { it.localRoot != null }
+                    val remoteCuts = okTrackers.filter { it.localRoot == null }
+
+                    for (tr in localCuts) {
+                        if (cancelFlag.get()) break
+                        val lr = tr.localRoot ?: continue
+                        val delOk = deleteLocalTreeParallel(lr, cancelFlag, null)
+                        if (delOk) {
+                            okCut.incrementAndGet()
+                            deletedLocalPaths.add(lr.path)
+                        } else {
+                            failCut.incrementAndGet()
+                            recordErr("Đã chép vào Termux nhưng không xóa được nguồn")
                         }
                     }
-                    workerPool.invokeAll(delTasks).forEach { fut ->
-                        runCatching { fut.get() }.onFailure { e ->
-                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
-                            failCut.incrementAndGet()
-                            recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép vào Termux")
+
+                    if (!cancelFlag.get() && remoteCuts.isNotEmpty()) {
+                        val delTasks = remoteCuts.map { tr ->
+                            Callable<Unit> {
+                                emitter.enterWorker()
+                                try {
+                                    val delOk = when {
+                                        tr.safRoot != null -> {
+                                            val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
+                                            if (d) deletedSafIds.add(tr.safRoot.docId)
+                                            d
+                                        }
+                                        tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
+                                        else -> true
+                                    }
+                                    if (delOk) okCut.incrementAndGet() else {
+                                        failCut.incrementAndGet()
+                                        recordErr("Đã chép vào Termux nhưng không xóa được nguồn")
+                                    }
+                                } finally {
+                                    emitter.exitWorker()
+                                }
+                            }
+                        }
+                        workerPool.invokeAll(delTasks).forEach { fut ->
+                            runCatching { fut.get() }.onFailure { e ->
+                                val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                                failCut.incrementAndGet()
+                                recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép vào Termux")
+                            }
                         }
                     }
                     ok += okCut.get()
@@ -1437,6 +1600,7 @@ object FileTransferEngine {
                     ok += okTrackers.size
                 }
             }
+            if (deletedLocalPaths.isNotEmpty()) FileOps.scanMediaPaths(appCtx, deletedLocalPaths)
 
             FolderMetaCache.invalidateAll()
             val summary = TransferSummary(
@@ -1490,7 +1654,7 @@ object FileTransferEngine {
             )
 
             val existingTop = DeepBridgeClient.listDir(destDirPath, true, SortOrder.NAME_ASC)
-                .getOrNull()?.map { it.name }?.toMutableSet() ?: HashSet()
+                .getOrNull()?.map { it.name.lowercase(Locale.ROOT) }?.toMutableSet() ?: HashSet()
             val normDest = destDirPath.trimEnd('/')
 
             val trackers = ArrayList<DeepEntryTracker>()
@@ -1570,16 +1734,22 @@ object FileTransferEngine {
 
                     is ClipboardItem.Local -> {
                         val src = File(entry.path)
-                        if (!src.exists()) {
+                        if (!FileOps.existsNoFollow(src)) {
                             fail++
                             recordErr("Không tìm thấy ${src.name}")
                             continue
                         }
+                        if (FileOps.isSymlink(src)) {
+                            fail++
+                            recordErr("Bỏ qua liên kết tượng trưng (${src.name})")
+                            continue
+                        }
+                        val srcIsDir = FileOps.isDirectoryNoFollow(src)
                         val tracker = DeepEntryTracker(localRoot = src)
                         val jobs = ArrayList<DeepWriteJob>()
                         val prepRes = runCatching {
-                            val (topName, topDstPath) = uniqueDeepChildPath(normDest, existingTop, src.name, src.isDirectory)
-                            if (src.isDirectory) {
+                            val (topName, topDstPath) = uniqueDeepChildPath(normDest, existingTop, src.name, srcIsDir)
+                            if (srcIsDir) {
                                 DeepBridgeClient.mkdir(normDest, topName).getOrThrow()
                                 val stack = ArrayDeque<Pair<File, String>>()
                                 stack.add(src to topDstPath)
@@ -1587,10 +1757,11 @@ object FileTransferEngine {
                                     val (sDir, dPath) = stack.removeLast()
                                     emitter.currentItem.set("Đang quét: ${sDir.name}")
                                     emitter.emit(scanning = true)
-                                    val kids = sDir.listFiles() ?: continue
+                                    val kids = sDir.listFiles() ?: error("Không đọc được thư mục ${sDir.name}")
                                     for (k in kids) {
+                                        if (FileOps.isSymlink(k)) continue
                                         val cDst = File(dPath, k.name).path
-                                        if (k.isDirectory) {
+                                        if (FileOps.isDirectoryNoFollow(k)) {
                                             DeepBridgeClient.mkdir(dPath, k.name).getOrThrow()
                                             stack.add(k to cDst)
                                         } else {
@@ -1749,41 +1920,59 @@ object FileTransferEngine {
                 }
             }
 
-            // Pha 3: Xoa nguon song song neu la CUT
+            // Pha 3: Xoa nguon neu la CUT (tach localRoot khoi workerPool tranh deadlock)
             val okTrackers = trackers.filter { !it.failed.get() }
             fail += trackers.count { it.failed.get() }
+            val deletedLocalPaths = ArrayList<String>()
             if (!cancelFlag.get() && okTrackers.isNotEmpty()) {
                 if (mode == ClipboardMode.CUT) {
                     val okCut = AtomicInteger(0)
                     val failCut = AtomicInteger(0)
-                    val delTasks = okTrackers.map { tr ->
-                        Callable<Unit> {
-                            emitter.enterWorker()
-                            try {
-                                val delOk = when {
-                                    tr.localRoot != null -> deleteLocalTreeParallel(tr.localRoot, cancelFlag, null)
-                                    tr.safRoot != null -> {
-                                        val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
-                                        if (d) deletedSafIds.add(tr.safRoot.docId)
-                                        d
-                                    }
-                                    tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
-                                    else -> true
-                                }
-                                if (delOk) okCut.incrementAndGet() else {
-                                    failCut.incrementAndGet()
-                                    recordErr("Đã chép vào vùng sâu nhưng không xóa được nguồn")
-                                }
-                            } finally {
-                                emitter.exitWorker()
-                            }
+                    val localCuts = okTrackers.filter { it.localRoot != null }
+                    val remoteCuts = okTrackers.filter { it.localRoot == null }
+
+                    for (tr in localCuts) {
+                        if (cancelFlag.get()) break
+                        val lr = tr.localRoot ?: continue
+                        val delOk = deleteLocalTreeParallel(lr, cancelFlag, null)
+                        if (delOk) {
+                            okCut.incrementAndGet()
+                            deletedLocalPaths.add(lr.path)
+                        } else {
+                            failCut.incrementAndGet()
+                            recordErr("Đã chép vào vùng sâu nhưng không xóa được nguồn")
                         }
                     }
-                    workerPool.invokeAll(delTasks).forEach { fut ->
-                        runCatching { fut.get() }.onFailure { e ->
-                            val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
-                            failCut.incrementAndGet()
-                            recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép vào vùng sâu")
+
+                    if (!cancelFlag.get() && remoteCuts.isNotEmpty()) {
+                        val delTasks = remoteCuts.map { tr ->
+                            Callable<Unit> {
+                                emitter.enterWorker()
+                                try {
+                                    val delOk = when {
+                                        tr.safRoot != null -> {
+                                            val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
+                                            if (d) deletedSafIds.add(tr.safRoot.docId)
+                                            d
+                                        }
+                                        tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
+                                        else -> true
+                                    }
+                                    if (delOk) okCut.incrementAndGet() else {
+                                        failCut.incrementAndGet()
+                                        recordErr("Đã chép vào vùng sâu nhưng không xóa được nguồn")
+                                    }
+                                } finally {
+                                    emitter.exitWorker()
+                                }
+                            }
+                        }
+                        workerPool.invokeAll(delTasks).forEach { fut ->
+                            runCatching { fut.get() }.onFailure { e ->
+                                val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                                failCut.incrementAndGet()
+                                recordErr(cause.message ?: "Lỗi xóa nguồn sau khi chép vào vùng sâu")
+                            }
                         }
                     }
                     ok += okCut.get()
@@ -1792,6 +1981,7 @@ object FileTransferEngine {
                     ok += okTrackers.size
                 }
             }
+            if (deletedLocalPaths.isNotEmpty()) FileOps.scanMediaPaths(appCtx, deletedLocalPaths)
 
             FolderMetaCache.invalidateAll()
             val summary = TransferSummary(
@@ -1821,32 +2011,52 @@ object FileTransferEngine {
         emitter.emit(scanning = true, force = true)
 
         coordPool.execute {
-            val allFiles = ArrayList<DeepItem>()
-            val allDirs = ArrayList<DeepItem>()
+            class DeepDelRoot(
+                val root: DeepItem,
+                val rootDeleted: AtomicBoolean = AtomicBoolean(false),
+                val failed: AtomicBoolean = AtomicBoolean(false)
+            )
+
+            val rootTrackers = ArrayList<DeepDelRoot>(targets.size)
+            val allFiles = ArrayList<Pair<DeepDelRoot, DeepItem>>()
+            val allDirs = ArrayList<Pair<DeepDelRoot, DeepItem>>()
+            val seenPaths = HashSet<String>()
             val firstErrRef = AtomicReference("")
             fun recordErr(msg: String) {
                 if (msg.isNotEmpty()) firstErrRef.compareAndSet("", msg)
             }
 
-            // Pha 1: Quet phang toan bo tep & thu muc trong Vung sau
+            // Pha 1: Quet phang toan bo tep & thu muc trong Vung sau gan dung muc goc
             for (t in targets) {
                 if (cancelFlag.get()) break
+                val rt = DeepDelRoot(t)
+                rootTrackers.add(rt)
                 if (!t.isDir) {
-                    allFiles.add(t)
-                    emitter.totalItems.incrementAndGet()
+                    if (seenPaths.add(t.path)) {
+                        allFiles.add(rt to t)
+                        emitter.totalItems.incrementAndGet()
+                    }
                 } else {
                     val stack = ArrayDeque<DeepItem>()
                     stack.add(t)
                     while (stack.isNotEmpty() && !cancelFlag.get()) {
                         val cur = stack.removeLast()
-                        allDirs.add(cur)
+                        if (!seenPaths.add(cur.path)) continue
+                        allDirs.add(rt to cur)
                         emitter.totalItems.incrementAndGet()
                         emitter.currentItem.set("Đang quét: ${cur.name}")
                         emitter.emit(scanning = true)
-                        val kids = DeepBridgeClient.listDir(cur.path, true, SortOrder.NAME_ASC).getOrNull() ?: continue
-                        for (k in kids) {
-                            if (k.isDir) stack.add(k) else {
-                                allFiles.add(k)
+                        val kidsRes = DeepBridgeClient.listDir(cur.path, true, SortOrder.NAME_ASC)
+                        if (kidsRes.isFailure) {
+                            rt.failed.set(true)
+                            recordErr(kidsRes.exceptionOrNull()?.message ?: "Không đọc được ${cur.name}")
+                            continue
+                        }
+                        for (k in kidsRes.getOrThrow()) {
+                            if (k.isDir) {
+                                stack.add(k)
+                            } else if (seenPaths.add(k.path)) {
+                                allFiles.add(rt to k)
                                 emitter.totalItems.incrementAndGet()
                             }
                         }
@@ -1859,7 +2069,7 @@ object FileTransferEngine {
             // Pha 2: Xoa tep song song 8 luong THAT
             val failCount = AtomicInteger(0)
             if (!cancelFlag.get() && allFiles.isNotEmpty()) {
-                val tasks = allFiles.map { item ->
+                val tasks = allFiles.map { (rt, item) ->
                     Callable<Unit> {
                         if (cancelFlag.get()) return@Callable
                         emitter.enterWorker()
@@ -1867,8 +2077,11 @@ object FileTransferEngine {
                             emitter.currentItem.set(item.name)
                             val r = DeepBridgeClient.delete(item.path)
                             if (r.isFailure) {
+                                rt.failed.set(true)
                                 failCount.incrementAndGet()
                                 recordErr(r.exceptionOrNull()?.message ?: "Lỗi xóa ${item.name}")
+                            } else if (item.path == rt.root.path) {
+                                rt.rootDeleted.set(true)
                             }
                             emitter.doneItems.incrementAndGet()
                             emitter.emit()
@@ -1888,11 +2101,11 @@ object FileTransferEngine {
 
             // Pha 3: Don thu muc rong tu sau ra nong theo tang song song 8 luong
             if (!cancelFlag.get() && allDirs.isNotEmpty()) {
-                val byDepth = allDirs.groupBy { it.path.count { ch -> ch == '/' } }
+                val byDepth = allDirs.groupBy { it.second.path.count { ch -> ch == '/' } }
                     .entries.sortedByDescending { it.key }
                 for ((_, levelDirs) in byDepth) {
                     if (cancelFlag.get()) break
-                    val tasks = levelDirs.map { dir ->
+                    val tasks = levelDirs.map { (rt, dir) ->
                         Callable<Unit> {
                             if (cancelFlag.get()) return@Callable
                             emitter.enterWorker()
@@ -1900,8 +2113,11 @@ object FileTransferEngine {
                                 emitter.currentItem.set(dir.name)
                                 val r = DeepBridgeClient.delete(dir.path)
                                 if (r.isFailure) {
+                                    rt.failed.set(true)
                                     failCount.incrementAndGet()
                                     recordErr(r.exceptionOrNull()?.message ?: "Lỗi xóa thư mục ${dir.name}")
+                                } else if (dir.path == rt.root.path) {
+                                    rt.rootDeleted.set(true)
                                 }
                                 emitter.doneItems.incrementAndGet()
                                 emitter.emit()
@@ -1920,12 +2136,16 @@ object FileTransferEngine {
                 }
             }
 
-            val f = failCount.get()
-            val ok = (targets.size - f).coerceAtLeast(0)
+            val okRoots = rootTrackers.count { it.rootDeleted.get() && !it.failed.get() }
+            val failRoots = if (cancelFlag.get()) {
+                rootTrackers.count { it.failed.get() }
+            } else {
+                rootTrackers.count { !it.rootDeleted.get() || it.failed.get() }
+            }
             val summary = TransferSummary(
-                ok = if (f == 0 && !cancelFlag.get()) targets.size else ok,
+                ok = okRoots,
                 skipped = 0,
-                fail = f,
+                fail = failRoots,
                 cancelled = cancelFlag.get(),
                 firstErr = firstErrRef.get(),
                 processedUnits = emitter.doneItems.get(),

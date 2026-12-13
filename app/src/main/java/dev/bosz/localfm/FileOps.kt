@@ -1,5 +1,7 @@
 package dev.bosz.localfm
 
+import android.media.MediaScannerConnection
+import java.nio.file.LinkOption
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -67,6 +69,35 @@ object FileOps {
 
     val downloadDir: File
         get() = File(rootStorage, "Download")
+
+    fun isSymlink(file: File): Boolean = try {
+        Files.isSymbolicLink(file.toPath())
+    } catch (_: Exception) {
+        false
+    }
+
+    fun existsNoFollow(file: File): Boolean = try {
+        Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+    } catch (_: Exception) {
+        file.exists()
+    }
+
+    fun isDirectoryNoFollow(file: File): Boolean = !isSymlink(file) && file.isDirectory
+
+    fun scanMediaPaths(context: Context?, paths: Collection<String>) {
+        val appCtx = context?.applicationContext ?: return
+        val unique = paths.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(128)
+            .toList()
+        if (unique.isEmpty()) return
+        try {
+            MediaScannerConnection.scanFile(appCtx, unique.toTypedArray(), null, null)
+        } catch (_: Exception) {
+        }
+    }
 
     fun mediaKindOf(file: File): MediaKind? {
         if (file.isDirectory) return null
@@ -157,9 +188,10 @@ object FileOps {
                 visited++
                 val kn = k.name
                 if (!showHidden && kn.startsWith(".")) continue
+                if (isSymlink(k)) continue
                 val km = k.lastModified()
                 if (km > best) best = km
-                if (k.isDirectory && depth < 6 && visited < 2500) {
+                if (isDirectoryNoFollow(k) && depth < 6 && visited < 2500) {
                     if (!showHidden && (kn == "node_modules" || kn == ".gradle" || kn == ".git")) continue
                     stack.addLast(k to (depth + 1))
                 }
@@ -277,6 +309,7 @@ object FileOps {
         treeUri: Uri,
         category: MediaCategory
     ): FileItem? {
+        if (entry.isDir) return null
         if (!matchesCategory(entry.name, category)) return null
         val path = if (entry.relPath == "~") "~/" + entry.name else entry.relPath + "/" + entry.name
         val uri = runCatching {
@@ -296,6 +329,7 @@ object FileOps {
     }
 
     fun deepToCategoryItem(entry: DeepCachedEntry, category: MediaCategory): FileItem? {
+        if (entry.isDir) return null
         if (!matchesCategory(entry.name, category)) return null
         return FileItem(
             file = File(entry.path),
@@ -334,6 +368,7 @@ object FileOps {
             MediaZone.TERMUX -> {
                 if (termuxTreeUri != null) {
                     for (entry in saf) {
+                        if (!showHidden && (entry.name.startsWith(".") || entry.relPath.contains("/."))) continue
                         safToCategoryItem(entry, termuxTreeUri, category)?.let { item ->
                             val key = "termux:" + item.path
                             if (seen.add(key)) out.add(item)
@@ -343,6 +378,7 @@ object FileOps {
             }
             MediaZone.DEEP -> {
                 for (entry in deep) {
+                    if (!showHidden && (entry.name.startsWith(".") || entry.path.contains("/."))) continue
                     deepToCategoryItem(entry, category)?.let { item ->
                         val key = "deep:" + item.path
                         if (seen.add(key)) out.add(item)
@@ -400,8 +436,9 @@ object FileOps {
             for (f in children) {
                 val fn = f.name
                 if (fn.startsWith(".")) continue
-                if (f.isDirectory) {
-                    if (depth < 3 && !isBlackholePath(f.path)) {
+                if (isSymlink(f)) continue
+                if (isDirectoryNoFollow(f)) {
+                    if (depth < 3 && !isBlackholeDirName(fn) && !isBlackholePath(f.path)) {
                         stack.addLast(f to (depth + 1))
                     }
                 } else if (f.isFile && f.length() > 0L) {
@@ -468,8 +505,9 @@ object FileOps {
 
             for (top in topChildren) {
                 if (System.nanoTime() > globalDeadline) break
+                if (isSymlink(top)) continue
                 val topName = top.name
-                if (top.isDirectory) {
+                if (isDirectoryNoFollow(top)) {
                     if (isBlackholeDirName(topName)) continue
                     val branchDeadline = minOf(globalDeadline, System.nanoTime() + 260_000_000L)
                     val stack = ArrayDeque<File>()
@@ -480,8 +518,9 @@ object FileOps {
                         if (cp == androidData || cp == androidObb) continue
                         val kids = cur.listFiles() ?: continue
                         for (f in kids) {
+                            if (isSymlink(f)) continue
                             val fn = f.name
-                            if (f.isDirectory) {
+                            if (isDirectoryNoFollow(f)) {
                                 if (!isBlackholeDirName(fn)) {
                                     val fp = f.path
                                     if (fp != androidData && fp != androidObb) stack.add(f)
@@ -531,7 +570,8 @@ object FileOps {
             MediaStore.MediaColumns.DATE_MODIFIED
         )
         val selection = if (category == MediaCategory.DOCS || category == MediaCategory.APKS) {
-            category.exts.joinToString(" OR ") { "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.$it'" }
+            val extClause = category.exts.joinToString(" OR ") { "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.$it'" }
+            "${MediaStore.MediaColumns.SIZE} > 0 AND ($extClause)"
         } else {
             null
         }
@@ -549,9 +589,11 @@ object FileOps {
                 val path = c.getString(idxData) ?: continue
                 if (path.contains("/.") || path.contains("/Android/data/") || path.contains("/Android/obb/")) continue
                 val f = File(path)
+                if (!f.isFile) continue
                 val name = (if (idxName >= 0) c.getString(idxName) else null)?.takeIf { it.isNotEmpty() } ?: f.name
                 if (name.startsWith(".")) continue
                 val size = if (idxSize >= 0) c.getLong(idxSize) else 0L
+                if (size <= 0L && f.length() <= 0L) continue
                 val modSec = if (idxMod >= 0) c.getLong(idxMod) else 0L
                 out.add(
                     FileItem(
@@ -582,7 +624,8 @@ object FileOps {
                 visited++
                 val name = f.name
                 if (name.startsWith(".")) continue
-                if (f.isDirectory) {
+                if (isSymlink(f)) continue
+                if (isDirectoryNoFollow(f)) {
                     val parentName = dir.name
                     if (parentName == "Android" && (name == "data" || name == "obb")) continue
                     queue.add(f)
@@ -633,29 +676,59 @@ object FileOps {
             target
         } else {
             copyRecursive(src, target)
-            if (!target.exists()) error("Chép sang đích thất bại")
-            if (!src.deleteRecursively()) error("Đã chép nhưng xóa nguồn cũ thất bại")
+            if (!existsNoFollow(target)) error("Chép sang đích thất bại")
+            if (!deleteLocalSafe(src)) error("Đã chép nhưng xóa nguồn cũ thất bại")
             target
         }
     }
 
     fun renameItem(src: File, rawName: String): Result<File> = runCatching {
         val name = validateName(rawName)
+        if (!existsNoFollow(src)) error("Nguồn không tồn tại")
         val parent = src.parentFile ?: error("Không tìm thấy thư mục cha")
+        if (src.name == name) return@runCatching src
         val dst = File(parent, name)
-        if (dst.exists()) error("Tên đã tồn tại: $name")
-        if (!src.renameTo(dst)) error("Đổi tên thất bại")
-        dst
+        val caseOnlyChange = src.name.equals(name, ignoreCase = true)
+        if (existsNoFollow(dst)) {
+            val parentCanon = runCatching { parent.canonicalPath }.getOrElse { parent.path }
+            val rootCanon = runCatching { rootStorage.canonicalPath }.getOrElse { rootStorage.path }
+            val onSharedStorage = parentCanon == rootCanon || parentCanon.startsWith("$rootCanon/")
+            val sameFile = caseOnlyChange && (
+                onSharedStorage ||
+                runCatching { Files.isSameFile(src.toPath(), dst.toPath()) }.getOrDefault(false)
+            )
+            if (!sameFile) error("Tên đã tồn tại: $name")
+            var tmp = File(parent, ".lfm_ren_${System.nanoTime()}_${src.name}")
+            var attempt = 0
+            while (existsNoFollow(tmp) && attempt < 50) {
+                attempt++
+                tmp = File(parent, ".lfm_ren_${System.nanoTime()}_${attempt}_${src.name}")
+            }
+            if (existsNoFollow(tmp)) error("Không tạo được tên tạm để đổi hoa-thường")
+            if (!src.renameTo(tmp)) error("Đổi tên thất bại")
+            if (!tmp.renameTo(dst)) {
+                tmp.renameTo(src)
+                error("Đổi tên thất bại")
+            }
+            dst
+        } else {
+            if (!src.renameTo(dst)) error("Đổi tên thất bại")
+            dst
+        }
     }
 
     fun deleteItem(target: File): Result<Unit> = runCatching {
+        if (!existsNoFollow(target)) error("Mục không còn tồn tại")
+        if (isSymlink(target)) {
+            if (!Files.deleteIfExists(target.toPath())) error("Không gỡ được liên kết: ${target.name}")
+            return@runCatching
+        }
         val canon = runCatching { target.canonicalPath }.getOrElse { target.path }
         val rootCanon = runCatching { rootStorage.canonicalPath }.getOrElse { rootStorage.path }
         if (canon == "/" || canon == "/storage" || canon == "/storage/emulated" || canon == rootCanon) {
             error("Bị chặn: không cho xóa thư mục gốc")
         }
-        if (!target.exists()) error("Mục không còn tồn tại")
-        if (!target.deleteRecursively()) error("Xóa thất bại (có thể thiếu quyền)")
+        if (!deleteLocalSafe(target)) error("Xóa thất bại (có thể thiếu quyền)")
     }
 
     fun createFolder(parent: File, rawName: String): Result<File> = runCatching {
@@ -715,7 +788,16 @@ object FileOps {
 
     private fun validateName(raw: String): String {
         val name = raw.trim()
-        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) {
+        if (
+            name.isEmpty() ||
+            name == "." ||
+            name == ".." ||
+            name.contains('/') ||
+            name.contains('\\') ||
+            name.contains('\u0000') ||
+            name.contains('\n') ||
+            name.contains('\r')
+        ) {
             error("Tên không hợp lệ")
         }
         return name
@@ -740,22 +822,67 @@ object FileOps {
         error("Quá nhiều tệp trùng tên trong thư mục đích")
     }
 
+    private fun deleteLocalSafe(root: File): Boolean {
+        if (!existsNoFollow(root)) return true
+        if (isSymlink(root) || !isDirectoryNoFollow(root)) {
+            return try {
+                Files.deleteIfExists(root.toPath())
+            } catch (_: Exception) {
+                root.delete()
+            }
+        }
+        val files = ArrayList<File>()
+        val dirs = ArrayList<File>()
+        val stack = ArrayDeque<File>()
+        stack.add(root)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            dirs.add(cur)
+            val kids = cur.listFiles() ?: return false
+            for (k in kids) {
+                if (isDirectoryNoFollow(k)) stack.add(k) else files.add(k)
+            }
+        }
+        var ok = true
+        for (f in files) {
+            val del = try { Files.deleteIfExists(f.toPath()) } catch (_: Exception) { f.delete() }
+            if (!del && existsNoFollow(f)) ok = false
+        }
+        for (d in dirs.asReversed()) {
+            val del = try { Files.deleteIfExists(d.toPath()) } catch (_: Exception) { d.delete() }
+            if (!del && existsNoFollow(d)) ok = false
+        }
+        return ok && !existsNoFollow(root)
+    }
+
     private fun copyRecursive(src: File, dst: File) {
-        if (src.isDirectory) {
+        if (isSymlink(src)) return
+        if (isDirectoryNoFollow(src)) {
             if (!dst.exists() && !dst.mkdirs()) error("Không tạo được thư mục đích: ${dst.path}")
-            val children = src.listFiles() ?: emptyArray()
+            val children = src.listFiles() ?: error("Không đọc được thư mục nguồn: ${src.path}")
             for (child in children) {
+                if (isSymlink(child)) continue
                 copyRecursive(child, File(dst, child.name))
             }
         } else {
             val buf = ByteArray(65536)
-            FileInputStream(src).use { input ->
-                FileOutputStream(dst).use { output ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
+            var completed = false
+            try {
+                FileInputStream(src).use { input ->
+                    FileOutputStream(dst).use { output ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                        }
                     }
+                }
+                completed = true
+                val lm = src.lastModified()
+                if (lm > 0L) dst.setLastModified(lm)
+            } finally {
+                if (!completed) {
+                    try { dst.delete() } catch (_: Exception) {}
                 }
             }
         }

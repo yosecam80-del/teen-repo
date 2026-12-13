@@ -622,6 +622,7 @@ fun LocalFmApp(
         if (targets.isEmpty() || activeTransfer != null) return
         activeTransferHandle = FileTransferEngine.runDeleteLocal(
             targets = targets,
+            context = context,
             onProgress = { activeTransfer = it },
             onBeforeDismiss = { refreshVisible(silent = true) },
             onDone = { sum ->
@@ -718,6 +719,18 @@ fun LocalFmApp(
             onDone = { sum ->
                 activeTransfer = null
                 activeTransferHandle = null
+                if (sum.ok > 0 && !sum.cancelled && sum.fail == 0) {
+                    val delPaths = targets.map { it.path.trimEnd('/') }.toHashSet()
+                    clipboard?.let { c ->
+                        val rem = c.items.filterNot { ci ->
+                            ci is ClipboardItem.Deep && delPaths.any { dp ->
+                                val cp = ci.path.trimEnd('/')
+                                cp == dp || cp.startsWith("$dp/")
+                            }
+                        }
+                        clipboard = if (rem.isEmpty()) null else c.copy(items = rem)
+                    }
+                }
                 statusText = when {
                     sum.cancelled -> "Đã hủy xóa vùng sâu (xong ${sum.ok})"
                     sum.fail == 0 -> "Đã xóa ${sum.ok} mục vùng sâu"
@@ -1848,6 +1861,7 @@ fun LocalFmApp(
                         if (targets.isNotEmpty() && activeTransfer == null) {
                             activeTransferHandle = FileTransferEngine.runDeleteLocal(
                                 targets = targets,
+                                context = context,
                                 onProgress = { activeTransfer = it },
                                 onBeforeDismiss = {
                                     after()
@@ -1907,6 +1921,7 @@ fun LocalFmApp(
                         if (targets.isNotEmpty() && activeTransfer == null) {
                             activeTransferHandle = FileTransferEngine.runDeleteLocal(
                                 targets = targets,
+                                context = context,
                                 onProgress = { activeTransfer = it },
                                 onBeforeDismiss = {
                                     after()
@@ -2239,7 +2254,10 @@ fun LocalFmApp(
                 renameTarget = null
                 BgRunner.run({ FileOps.renameItem(item.file, newName) }) { res ->
                     statusText = res.fold(
-                        onSuccess = { "Đã đổi tên -> ${it.name}" },
+                        onSuccess = {
+                            FileOps.scanMediaPaths(context, listOf(item.file.path, it.path))
+                            "Đã đổi tên -> ${it.name}"
+                        },
                         onFailure = { "Lỗi đổi tên: ${it.message}" }
                     )
                     refreshVisible()
