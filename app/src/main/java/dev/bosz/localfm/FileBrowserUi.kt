@@ -181,6 +181,7 @@ fun LocalFmApp(
     }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var whitelist by remember { mutableStateOf<List<WhitelistItem>>(emptyList()) }
+    var showDataBackupDialog by remember { mutableStateOf(false) }
     var whitelistExcludedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var whitelistInboxDir by remember { mutableStateOf(File(root, "Download/LocalFM-Inbox")) }
     var whitelistBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
@@ -1150,6 +1151,20 @@ fun LocalFmApp(
                             onClick = {
                                 showNavMenu = false
                                 mediaStudioReq = emptyList<File>() to MediaStudioTab.EXTRACT_MP3
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "💾 Sao lưu / Khôi phục DB",
+                                    color = Color(0xFF34D399),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                showDataBackupDialog = true
                             }
                         )
                         DropdownMenuItem(
@@ -2404,6 +2419,12 @@ fun LocalFmApp(
                 }
             },
             onClose = { docSession = null }
+        )
+    }
+    if (showDataBackupDialog) {
+        LocalDataBackupDialog(
+            backupDir = File(root, "Download/LocalFM-Backup"),
+            onDismiss = { showDataBackupDialog = false }
         )
     }
     }

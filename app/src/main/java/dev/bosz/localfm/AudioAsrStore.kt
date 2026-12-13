@@ -905,6 +905,30 @@ class AudioAsrDb private constructor(context: Context) :
             instance ?: synchronized(this) {
                 instance ?: AudioAsrDb(context.applicationContext).also { instance = it }
             }
+        fun checkpointForBackup() {
+            synchronized(this) {
+                val db = instance ?: return
+                try {
+                    db.writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { c ->
+                        c.moveToFirst()
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("LocalFM", "AudioAsrDb.checkpointForBackup: ${e.message}")
+                }
+            }
+        }
+
+        fun closeAndReset() {
+            synchronized(this) {
+                val db = instance
+                instance = null
+                try {
+                    db?.close()
+                } catch (e: Exception) {
+                    android.util.Log.w("LocalFM", "AudioAsrDb.closeAndReset: ${e.message}")
+                }
+            }
+        }
     }
 }
 

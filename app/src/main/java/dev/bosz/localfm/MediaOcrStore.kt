@@ -400,6 +400,30 @@ class MediaOcrDb private constructor(context: Context) :
             instance ?: synchronized(this) {
                 instance ?: MediaOcrDb(context).also { instance = it }
             }
+        fun checkpointForBackup() {
+            synchronized(this) {
+                val db = instance ?: return
+                try {
+                    db.writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { c ->
+                        c.moveToFirst()
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("LocalFM", "MediaOcrDb.checkpointForBackup: ${e.message}")
+                }
+            }
+        }
+
+        fun closeAndReset() {
+            synchronized(this) {
+                val db = instance
+                instance = null
+                try {
+                    db?.close()
+                } catch (e: Exception) {
+                    android.util.Log.w("LocalFM", "MediaOcrDb.closeAndReset: ${e.message}")
+                }
+            }
+        }
 
         fun formatTimestamp(ms: Long): String {
             val totalSec = (ms / 1000L).coerceAtLeast(0L)

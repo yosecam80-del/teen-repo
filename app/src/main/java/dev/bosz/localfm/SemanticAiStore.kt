@@ -990,6 +990,30 @@ class SemanticVecDb private constructor(context: Context, val slotModelId: Strin
                 SemanticVecDb(context.applicationContext, wantId, dbName).also { instance = it }
             }
         }
+        fun checkpointForBackup() {
+            synchronized(this) {
+                val db = instance ?: return
+                try {
+                    db.writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { c ->
+                        c.moveToFirst()
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("LocalFM", "SemanticVecDb.checkpointForBackup: ${e.message}")
+                }
+            }
+        }
+
+        fun closeAndReset() {
+            synchronized(this) {
+                val db = instance
+                instance = null
+                try {
+                    db?.close()
+                } catch (e: Exception) {
+                    android.util.Log.w("LocalFM", "SemanticVecDb.closeAndReset: ${e.message}")
+                }
+            }
+        }
 
         fun switchModelSlot(context: Context, modelId: String) {
             synchronized(this) {
