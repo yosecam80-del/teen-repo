@@ -66,7 +66,8 @@ data class SafItem(
     val mimeType: String,
     val isDir: Boolean,
     val size: Long,
-    val lastModified: Long
+    val lastModified: Long,
+    val parentDocumentId: String? = null
 )
 
 enum class ClipboardMode { COPY, CUT }
@@ -81,7 +82,8 @@ sealed class ClipboardItem {
     }
 
     data class Saf(val treeUri: Uri, val item: SafItem) : ClipboardItem() {
-        override val key: String get() = "saf:${item.docId}"
+        override val key: String
+            get() = "saf:$treeUri|${item.parentDocumentId ?: "?"}|${item.docId}"
         override val name: String get() = item.name
     }
 
@@ -144,8 +146,8 @@ object TermuxSafOps {
         safDirListCache.clear()
     }
 
-    fun getCachedDir(docId: String, showHidden: Boolean, sortOrder: SortOrder): List<SafItem>? {
-        val key = "$docId|$showHidden|${sortOrder.name}"
+    fun getCachedDir(treeUri: Uri, docId: String, showHidden: Boolean, sortOrder: SortOrder): List<SafItem>? {
+        val key = "$treeUri|$docId|$showHidden|${sortOrder.name}"
         val pair = safDirListCache[key] ?: return null
         if (System.currentTimeMillis() - pair.second > SAF_DIR_TTL_MS) {
             safDirListCache.remove(key)
@@ -154,9 +156,9 @@ object TermuxSafOps {
         return pair.first
     }
 
-    fun putCachedDir(docId: String, showHidden: Boolean, sortOrder: SortOrder, list: List<SafItem>) {
+    fun putCachedDir(treeUri: Uri, docId: String, showHidden: Boolean, sortOrder: SortOrder, list: List<SafItem>) {
         if (safDirListCache.size >= 32) safDirListCache.clear()
-        safDirListCache["$docId|$showHidden|${sortOrder.name}"] = list to System.currentTimeMillis()
+        safDirListCache["$treeUri|$docId|$showHidden|${sortOrder.name}"] = list to System.currentTimeMillis()
     }
 
     private fun computeSafDeepMtime(
@@ -167,7 +169,7 @@ object TermuxSafOps {
         showHidden: Boolean,
         deadlineMs: Long
     ): Long {
-        val key = "$dirDocId|$showHidden"
+        val key = "$treeUri|$dirDocId|$showHidden"
         val now = System.currentTimeMillis()
         safDeepMtimeCache[key]?.let { (cached, ts) ->
             if (now - ts <= SAF_MTIME_TTL_MS) return maxOf(ownMod, cached)
@@ -232,7 +234,18 @@ object TermuxSafOps {
                 val size = if (iSize >= 0 && !c.isNull(iSize)) c.getLong(iSize) else 0L
                 val mod = if (iMod >= 0 && !c.isNull(iMod)) c.getLong(iMod) else 0L
                 val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                out.add(SafItem(id, itemUri, name, mime, isDir, size, mod))
+                out.add(
+                    SafItem(
+                        docId = id,
+                        uri = itemUri,
+                        name = name,
+                        mimeType = mime,
+                        isDir = isDir,
+                        size = size,
+                        lastModified = mod,
+                        parentDocumentId = parentDocId
+                    )
+                )
             }
         } ?: error("Không đọc được thư mục từ Termux")
 
@@ -285,6 +298,55 @@ object TermuxSafOps {
     fun deleteItem(context: Context, item: SafItem): Result<Unit> = runCatching {
         val ok = DocumentsContract.deleteDocument(context.contentResolver, item.uri)
         require(ok) { "Không xóa được mục này" }
+    }
+
+    fun isSameOrDescendant(
+        context: Context,
+        treeUri: Uri,
+        ancestorDocId: String,
+        candidateDocId: String
+    ): Result<Boolean> = runCatching {
+        val queue = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        queue.add(ancestorDocId)
+        visited.add(ancestorDocId)
+
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (current == candidateDocId) return@runCatching true
+
+            val children = listChildren(
+                context,
+                treeUri,
+                current,
+                true,
+                SortOrder.NAME_ASC
+            ).getOrThrow()
+
+            for (child in children) {
+                if (child.isDir && visited.add(child.docId)) {
+                    queue.addLast(child.docId)
+                }
+            }
+        }
+        false
+    }
+
+    fun removeSafOccurrence(
+        context: Context,
+        treeUri: Uri,
+        item: SafItem
+    ): Result<Unit> = runCatching {
+        val parentId = item.parentDocumentId
+            ?: error("Không xác định được thư mục cha; giữ nguyên nguồn")
+
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+        DocumentsContract.removeDocument(
+            context.contentResolver,
+            item.uri,
+            parentUri
+        )
+        invalidateMtimeCache()
     }
 
     fun sha256(context: Context, item: SafItem): Result<String> = runCatching {
@@ -413,9 +475,13 @@ object TermuxSafOps {
         destParentDocId: String
     ): Result<Unit> = runCatching {
         if (item.isDir && srcTreeUri == destTreeUri) {
-            val s = item.docId.trimEnd('/')
-            val d = destParentDocId.trimEnd('/')
-            if (d == s || d.startsWith("$s/")) {
+            val nested = isSameOrDescendant(
+                context,
+                srcTreeUri,
+                item.docId,
+                destParentDocId
+            ).getOrThrow()
+            if (nested) {
                 error("Không thể dán ${item.name} vào chính nó")
             }
         }
@@ -589,7 +655,7 @@ fun TermuxSafBrowser(
         val node = stack.lastOrNull() ?: return
         val keepOld = silent && lastLoadedDocId == node.docId && items.isNotEmpty()
         if (!keepOld) {
-            val cached = TermuxSafOps.getCachedDir(node.docId, showHidden, sortOrder)
+            val cached = TermuxSafOps.getCachedDir(u, node.docId, showHidden, sortOrder)
             if (cached != null) {
                 items = cached
                 lastLoadedDocId = node.docId
@@ -606,7 +672,7 @@ fun TermuxSafBrowser(
             loading = false
             res.fold(
                 onSuccess = {
-                    TermuxSafOps.putCachedDir(node.docId, showHidden, sortOrder, it)
+                    TermuxSafOps.putCachedDir(u, node.docId, showHidden, sortOrder, it)
                     items = it
                     lastLoadedDocId = node.docId
                 },
