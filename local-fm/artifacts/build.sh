@@ -90,7 +90,64 @@ if [ "$MODE" != "debug" ] && [ -z "${AB_KEYSTORE_PATH:-}" ] && [ -f "$HOME/.andr
   set +a
 fi
 
-"$AB_BUILD" --project "$PROJ_DIR" --profile "$PROFILE" --verify -- "${TASKS[@]}" --no-daemon --console=plain ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+
+run_ab_build_compact() {
+  local run_id run_dir wrapper_log gradle_log rc
+  local warning_count aapt2_count
+
+  run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  run_dir="$HOME/None/tmp/local-fm/$run_id"
+  mkdir -p "$run_dir"
+  chmod 700 "$run_dir"
+
+  wrapper_log="$run_dir/ab-build-wrapper.log"
+
+  printf 'BUILD_SESSION=%s\n' "$run_id"
+  printf 'AB_BUILD_OUTPUT_LOG=%s\n' "$wrapper_log"
+
+  set +e
+  "$AB_BUILD" --project "$PROJ_DIR" --profile "$PROFILE" --verify -- "${TASKS[@]}" --no-daemon --console=plain ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} >"$wrapper_log" 2>&1
+  rc=$?
+  set -e
+
+  gradle_log="$(sed -n 's/^BUILD_LOG=//p' "$wrapper_log" | tail -n 1)"
+
+  if [[ "$rc" -eq 0 ]]; then
+    printf 'AB_BUILD=PASS\n'
+
+    if [[ -n "$gradle_log" && -f "$gradle_log" ]]; then
+      warning_count="$(grep -Eic '(^|[[:space:]])(w:|warning:|deprecated)' "$gradle_log" || true)"
+      aapt2_count="$(grep -c 'No package ID 7f found' "$gradle_log" || true)"
+
+      printf 'GRADLE_FULL_LOG=%s\n' "$gradle_log"
+      printf 'GRADLE_WARNING_LINES=%s\n' "$warning_count"
+      printf 'AAPT2_RESOURCE_LOOKUP_LINES=%s\n' "$aapt2_count"
+    fi
+
+    printf '%s\n' '--- BUILD SUMMARY ---'
+    grep -Ei '^(PROJECT_REAL=|BUILD_LOG=|GRADLE_TASKS=|GRADLE_BUILD=|APK=|AAB=|ZIPALIGN=|SIGNATURE=|METADATA=|ARTIFACT_VERIFY=|.*_VERIFY=|.*_CHECK=|.*_BUILD=)' \
+      "$wrapper_log" | tail -n 35 || true
+
+    printf 'AB_BUILD_OUTPUT_LOG=%s\n' "$wrapper_log"
+    return 0
+  fi
+
+  printf 'AB_BUILD=FAIL EXIT=%s\n' "$rc" >&2
+  printf 'AB_BUILD_OUTPUT_LOG=%s\n' "$wrapper_log" >&2
+
+  if [[ -n "$gradle_log" && -f "$gradle_log" ]]; then
+    printf '%s\n' '--- GRADLE FAILURE CONTEXT: LAST 100 LINES ---' >&2
+    tail -n 100 "$gradle_log" >&2
+  fi
+
+  printf '%s\n' '--- AB-BUILD FAILURE CONTEXT: LAST 35 LINES ---' >&2
+  tail -n 35 "$wrapper_log" >&2
+
+  return "$rc"
+}
+
+run_ab_build_compact
+
 
 AAPT2_BIN="$(resolve_aapt2)"
 APK_TO_CHECK=()
