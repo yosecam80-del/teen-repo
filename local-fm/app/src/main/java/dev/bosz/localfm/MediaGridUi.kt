@@ -1308,10 +1308,19 @@ fun CategoryAlbumView(
                                             )
                                             .combinedClickable(
                                                 onClick = {
-                                                    if (selecting) selection.onToggle(dirItem)
-                                                    else onSelectFolder(album.folderPath)
+                                                    if (selecting && album.items.firstOrNull()?.zone == MediaZone.LOCAL) {
+                                                        selection.onToggle(dirItem)
+                                                    } else {
+                                                        onSelectFolder(album.folderPath)
+                                                    }
                                                 },
-                                                onLongClick = { selection.onToggle(dirItem) }
+                                                onLongClick = {
+                                                    if (album.items.firstOrNull()?.zone == MediaZone.LOCAL) {
+                                                        selection.onToggle(dirItem)
+                                                    } else {
+                                                        onSelectFolder(album.folderPath)
+                                                    }
+                                                }
                                             )
                                             .padding(7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1400,7 +1409,8 @@ fun CategoryAlbumView(
                                                     expandedRoots = if (isExpanded) expandedRoots - rootKey else expandedRoots + rootKey
                                                 },
                                                 onLongClick = {
-                                                    if (rootDirFile.exists() && rootDirFile.isDirectory) {
+                                                    val hasLocal = groupAlbums.any { a -> a.items.any { it.zone == MediaZone.LOCAL } }
+                                                    if (hasLocal && FileOps.isDirectoryNoFollow(rootDirFile)) {
                                                         selection.onToggle(rootDirItem)
                                                     }
                                                 }
@@ -1705,15 +1715,20 @@ fun CategoryAlbumView(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = "⋮",
-                                    color = GridTextSub,
-                                    fontSize = 16.sp,
+                                Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .clickable { onItemAction(item) }
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(onClickLabel = "Tùy chọn ${item.name}") { onItemAction(item) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "⋮",
+                                        color = GridTextSub,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -1823,12 +1838,14 @@ fun CategoryAlbumView(
 private fun GridSmallBtn(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(FmTheme.c.surfaceAlt)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp)
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(label, color = GridTextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = GridTextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 

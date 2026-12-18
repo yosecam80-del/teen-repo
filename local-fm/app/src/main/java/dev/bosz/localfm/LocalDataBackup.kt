@@ -52,7 +52,8 @@ object LocalDataBackup {
     private val ALLOWED_DB = Regex("^databases/localfm_[A-Za-z0-9._-]+\\.db$")
     private val ALLOWED_PREFS = setOf(
         "shared_prefs/localfm_ai_hub_v1.xml",
-        "shared_prefs/localfm_ui_prefs.xml"
+        "shared_prefs/localfm_ui_prefs.xml",
+        WhitelistStore.PREFS_REL_PATH
     )
     private const val ALLOWED_INDEX = "files/search_index_v1.bin"
     private val MANIFEST_LINE = Regex("^([0-9a-fA-F]{64})  (.+)$")

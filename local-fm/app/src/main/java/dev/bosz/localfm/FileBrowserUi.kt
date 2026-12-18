@@ -1,4 +1,5 @@
 package dev.bosz.localfm
+import android.provider.DocumentsContract
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.defaultMinSize
@@ -180,10 +181,18 @@ fun LocalFmApp(
         onDispose { DeepBridgeClient.removeListener(l) }
     }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var whitelist by remember { mutableStateOf<List<WhitelistItem>>(emptyList()) }
+    val initialWl = remember(root.path) { WhitelistStore.load(context, root) }
+    var whitelist by remember { mutableStateOf<List<WhitelistItem>>(initialWl.items) }
     var showDataBackupDialog by remember { mutableStateOf(false) }
-    var whitelistExcludedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var whitelistInboxDir by remember { mutableStateOf(File(root, "Download/LocalFM-Inbox")) }
+    var whitelistExcludedKeys by remember { mutableStateOf<Set<String>>(initialWl.excludedKeys) }
+    var whitelistInboxDir by remember { mutableStateOf(initialWl.inboxDir) }
+    fun persistWhitelistState(
+        nextItems: List<WhitelistItem> = whitelist,
+        nextExcluded: Set<String> = whitelistExcludedKeys,
+        nextInbox: File = whitelistInboxDir
+    ) {
+        WhitelistStore.save(context, nextItems, nextExcluded, nextInbox)
+    }
     var whitelistBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
     var searchBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
     var analyzerBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
@@ -224,8 +233,8 @@ fun LocalFmApp(
     var activeTransferHandle by remember { mutableStateOf<TransferHandle?>(null) }
     var metaVersion by remember { mutableStateOf(0) }
 
-    // Tự bỏ chọn khi chuyển sang thư mục hoặc màn hình khác
-    LaunchedEffect(mode, singlePane.dir.path, leftPane.dir.path, rightPane.dir.path, selectedCategoryFolder) {
+    // Tự bỏ chọn khi chuyển sang thư mục, vùng, chế độ xem hoặc chế độ hiển thị tệp ẩn
+    LaunchedEffect(mode, singlePane.dir.path, leftPane.dir.path, rightPane.dir.path, selectedCategoryFolder, showHidden, activeMediaZone, activeCategory) {
         selectedPaths = emptySet()
         rangeAnchors = emptyList()
     }
@@ -433,13 +442,15 @@ fun LocalFmApp(
                     when (entry) {
                         is WhitelistItem.Local -> {
                             val f = File(entry.path)
-                            if (f.exists()) WhitelistItem.fromLocalFile(f) else null
+                            if (FileOps.existsNoFollow(f)) WhitelistItem.fromLocalFile(f) else null
                         }
                         else -> entry
                     }
                 }
                 val removed = whitelist.size - updated.size
                 whitelist = updated
+                if (updated.isEmpty()) whitelistExcludedKeys = emptySet()
+                persistWhitelistState(nextItems = updated)
                 if (removed > 0) {
                     statusText = "Đã làm mới Rổ trắng (gỡ $removed mục không còn tồn tại)"
                 }
@@ -466,16 +477,22 @@ fun LocalFmApp(
     fun addToWhitelist(incoming: List<WhitelistItem>) {
         if (incoming.isEmpty()) return
         val incomingKeys = incoming.map { it.key }.toSet()
-        if (whitelistExcludedKeys.any { it in incomingKeys }) {
-            whitelistExcludedKeys = whitelistExcludedKeys - incomingKeys
+        val nextExcluded = if (whitelistExcludedKeys.any { it in incomingKeys }) {
+            whitelistExcludedKeys - incomingKeys
+        } else {
+            whitelistExcludedKeys
         }
+        whitelistExcludedKeys = nextExcluded
         val existingKeys = whitelist.map { it.key }.toHashSet()
         val fresh = incoming.filter { it.key !in existingKeys }
         if (fresh.isEmpty()) {
+            persistWhitelistState(nextExcluded = nextExcluded)
             statusText = "Các mục chọn đã có sẵn trong Rổ trắng (${whitelist.size})"
         } else {
-            whitelist = whitelist + fresh
-            statusText = "Đã thêm ${fresh.size} mục vào Rổ trắng (tổng ${whitelist.size})"
+            val nextItems = whitelist + fresh
+            whitelist = nextItems
+            persistWhitelistState(nextItems = nextItems, nextExcluded = nextExcluded)
+            statusText = "Đã thêm ${fresh.size} mục vào Rổ trắng (tổng ${nextItems.size})"
         }
     }
 
@@ -499,10 +516,7 @@ fun LocalFmApp(
                 }
             }
         }
-        ViewMode.DUAL -> {
-            val rightSet = rightPane.items.map { it.path }.toHashSet()
-            if (selectedPaths.any { it in rightSet }) rightPane.items else leftPane.items
-        }
+        ViewMode.DUAL -> if (activeDualSide == 1) rightPane.items else leftPane.items
         else -> emptyList()
     }
 
@@ -642,13 +656,6 @@ fun LocalFmApp(
         )
     }
 
-    fun deleteSelectedBatch() {
-        val targets = selectedPaths.map { File(it) }
-        if (targets.isEmpty()) return
-        selectedPaths = emptySet()
-        rangeAnchors = emptyList()
-        deleteLocalFiles(targets)
-    }
 
     fun copyOrMoveSingleLocal(src: File, destDir: File, isMove: Boolean) {
         if (activeTransfer != null) return
@@ -763,6 +770,134 @@ fun LocalFmApp(
         )
     }
 
+    val resolvedTermuxTreeUri = termuxTreeUri ?: LocalTermuxSaf.current.treeUri
+
+    fun resolveSelectedFileItems(): List<FileItem> {
+        if (selectedPaths.isEmpty()) return emptyList()
+        val byPath = LinkedHashMap<String, FileItem>()
+        for (it in categoryItems) byPath.putIfAbsent(it.path, it)
+        for (it in singlePane.items) byPath.putIfAbsent(it.path, it)
+        for (it in leftPane.items) byPath.putIfAbsent(it.path, it)
+        for (it in rightPane.items) byPath.putIfAbsent(it.path, it)
+        return selectedPaths.map { p ->
+            byPath[p] ?: FileItem(
+                file = File(p),
+                name = File(p).name.ifEmpty { p },
+                path = p,
+                isDir = FileOps.isDirectoryNoFollow(File(p)),
+                size = 0L,
+                lastModified = 0L,
+                zone = MediaZone.LOCAL
+            )
+        }
+    }
+
+    fun fileItemToClipboardItem(item: FileItem): ClipboardItem? = when (item.zone) {
+        MediaZone.LOCAL -> ClipboardItem.Local(item.path)
+        MediaZone.TERMUX -> {
+            val tUri = resolvedTermuxTreeUri
+            val u = item.uri
+            if (tUri != null && u != null) {
+                val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: item.path
+                ClipboardItem.Saf(
+                    treeUri = tUri,
+                    item = SafItem(
+                        docId = docId,
+                        uri = u,
+                        name = item.name,
+                        mimeType = DocumentsContract.Document.MIME_TYPE_DIR.takeIf { item.isDir } ?: "application/octet-stream",
+                        isDir = item.isDir,
+                        size = item.size,
+                        lastModified = item.lastModified
+                    )
+                )
+            } else null
+        }
+        MediaZone.DEEP -> ClipboardItem.Deep(
+            path = item.path,
+            name = item.name,
+            isDir = item.isDir,
+            size = item.size
+        )
+    }
+
+    fun fileItemToWhitelistItem(item: FileItem): WhitelistItem? = when (item.zone) {
+        MediaZone.LOCAL -> WhitelistItem.fromLocalFile(item.file)
+        MediaZone.TERMUX -> {
+            val tUri = resolvedTermuxTreeUri
+            val u = item.uri
+            if (tUri != null && u != null) {
+                val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: item.path
+                WhitelistItem.Saf(
+                    treeUri = tUri,
+                    item = SafItem(
+                        docId = docId,
+                        uri = u,
+                        name = item.name,
+                        mimeType = DocumentsContract.Document.MIME_TYPE_DIR.takeIf { item.isDir } ?: "application/octet-stream",
+                        isDir = item.isDir,
+                        size = item.size,
+                        lastModified = item.lastModified
+                    )
+                )
+            } else null
+        }
+        MediaZone.DEEP -> WhitelistItem.Deep(
+            path = item.path,
+            name = item.name,
+            isDir = item.isDir,
+            size = item.size,
+            lastModified = item.lastModified
+        )
+    }
+
+    fun fileItemToSearchTarget(item: FileItem): SearchTarget? = when (item.zone) {
+        MediaZone.LOCAL -> SearchTarget.LocalPath(item.path, item.isDir, item.name.ifEmpty { "/" })
+        MediaZone.TERMUX -> {
+            val tUri = resolvedTermuxTreeUri
+            val u = item.uri
+            if (tUri != null && u != null) {
+                val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: item.path
+                SearchTarget.SafPath(tUri, docId, item.isDir, item.name)
+            } else null
+        }
+        MediaZone.DEEP -> SearchTarget.DeepPath(item.path, item.isDir, item.name)
+    }
+
+    fun deleteFileItemsByZone(items: List<FileItem>, onAfter: () -> Unit = {}) {
+        if (items.isEmpty()) return
+        val locals = items.filter { it.zone == MediaZone.LOCAL }.map { it.file }
+        val safs = items.filter { it.zone == MediaZone.TERMUX }.mapNotNull { it.uri?.let { u ->
+            val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: it.path
+            SafItem(docId, u, it.name, "application/octet-stream", it.isDir, it.size, it.lastModified)
+        }}
+        val deeps = items.filter { it.zone == MediaZone.DEEP }.map {
+            DeepItem(it.path, it.name, it.isDir, it.size, it.lastModified, canRead = true, canWrite = true)
+        }
+        when {
+            locals.isNotEmpty() && safs.isEmpty() && deeps.isEmpty() -> {
+                deleteLocalFiles(locals)
+                onAfter()
+            }
+            safs.isNotEmpty() && locals.isEmpty() && deeps.isEmpty() -> deleteSafItemsWithUi(safs, onAfter)
+            deeps.isNotEmpty() && locals.isEmpty() && safs.isEmpty() -> deleteDeepItemsWithUi(deeps, onAfter)
+            else -> {
+                if (locals.isNotEmpty()) deleteLocalFiles(locals)
+                if (safs.isNotEmpty()) deleteSafItemsWithUi(safs) {}
+                if (deeps.isNotEmpty()) deleteDeepItemsWithUi(deeps) {}
+                onAfter()
+            }
+        }
+    }
+
+    fun deleteSelectedBatch() {
+        val selectedItems = resolveSelectedFileItems()
+        if (selectedItems.isEmpty()) return
+        selectedPaths = emptySet()
+        rangeAnchors = emptyList()
+        deleteFileItemsByZone(selectedItems)
+    }
+
     fun exportSafItemWithUi(treeUri: android.net.Uri, item: SafItem, destDir: File) {
         if (activeTransfer != null) return
         activeTransferHandle = FileTransferEngine.runPasteToLocal(
@@ -854,6 +989,7 @@ fun LocalFmApp(
     }
 
     LaunchedEffect(sortOrder) {
+        rangeAnchors = emptyList()
         singlePane = singlePane.copy(items = FileOps.sortItems(singlePane.items, sortOrder, foldersFirst = true))
         leftPane = leftPane.copy(items = FileOps.sortItems(leftPane.items, sortOrder, foldersFirst = true))
         rightPane = rightPane.copy(items = FileOps.sortItems(rightPane.items, sortOrder, foldersFirst = true))
@@ -949,14 +1085,14 @@ fun LocalFmApp(
             onToggle = { toggleSelect(it) }
         ),
         LocalClipboardActions provides ClipboardActions(
-            copyOne = { putClipboard(ClipboardMode.COPY, listOf(it.path)) },
-            cutOne = { putClipboard(ClipboardMode.CUT, listOf(it.path)) },
+            copyOne = { fileItemToClipboardItem(it)?.let { ci -> putClipboardItems(ClipboardMode.COPY, listOf(ci)) } },
+            cutOne = { fileItemToClipboardItem(it)?.let { ci -> putClipboardItems(ClipboardMode.CUT, listOf(ci)) } },
             selectOne = {
                 selectedPaths = setOf(it.path)
                 rangeAnchors = listOf(it.path)
             },
             addWhitelistOne = {
-                addToWhitelist(listOf(WhitelistItem.fromLocalFile(it.file)))
+                fileItemToWhitelistItem(it)?.let { wi -> addToWhitelist(listOf(wi)) }
             }
         )
     ) {
@@ -1405,8 +1541,14 @@ fun LocalFmApp(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SmallBtn("Chép") { putClipboard(ClipboardMode.COPY, selectedPaths.toList()) }
-                    SmallBtn("Cắt") { putClipboard(ClipboardMode.CUT, selectedPaths.toList()) }
+                    SmallBtn("Chép") {
+                        val ci = resolveSelectedFileItems().mapNotNull { fileItemToClipboardItem(it) }
+                        if (ci.isNotEmpty()) putClipboardItems(ClipboardMode.COPY, ci)
+                    }
+                    SmallBtn("Cắt") {
+                        val ci = resolveSelectedFileItems().mapNotNull { fileItemToClipboardItem(it) }
+                        if (ci.isNotEmpty()) putClipboardItems(ClipboardMode.CUT, ci)
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -1416,23 +1558,24 @@ fun LocalFmApp(
                     ) {
                         Text("🗑 Xóa", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF0369A1))
-                            .clickable {
-                                val fs = selectedPaths.map { File(it) }.filter { it.exists() }
-                                if (fs.isNotEmpty()) {
-                                    compressTargets = fs
+                    val selectedZoneItems = resolveSelectedFileItems()
+                    val localSelectedFiles = selectedZoneItems.filter { it.zone == MediaZone.LOCAL }.map { it.file }.filter { FileOps.existsNoFollow(it) }
+                    if (localSelectedFiles.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF0369A1))
+                                .clickable {
+                                    compressTargets = localSelectedFiles
                                     selectedPaths = emptySet()
                                     rangeAnchors = emptyList()
                                 }
-                            }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text("📦 Nén", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text("📦 Nén", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
-                    val selMedia = selectedPaths.map { File(it) }.filter { MediaStudioEngine.isSupported(it) }
+                    val selMedia = localSelectedFiles.filter { MediaStudioEngine.isSupported(it) }
                     if (selMedia.isNotEmpty()) {
                         Box(
                             modifier = Modifier
@@ -1454,10 +1597,7 @@ fun LocalFmApp(
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFF6D28D9))
                             .clickable {
-                                val ts = selectedPaths.map { p ->
-                                    val f = File(p)
-                                    SearchTarget.LocalPath(p, f.isDirectory, f.name.ifEmpty { "/" })
-                                }
+                                val ts = selectedZoneItems.mapNotNull { fileItemToSearchTarget(it) }
                                 addSearchTargets(ts)
                                 selectedPaths = emptySet()
                                 rangeAnchors = emptyList()
@@ -1471,7 +1611,8 @@ fun LocalFmApp(
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFF047857))
                             .clickable {
-                                addToWhitelist(selectedPaths.map { WhitelistItem.fromLocalFile(File(it)) })
+                                val wls = selectedZoneItems.mapNotNull { fileItemToWhitelistItem(it) }
+                                addToWhitelist(wls)
                                 selectedPaths = emptySet()
                                 rangeAnchors = emptyList()
                             }
@@ -1761,27 +1902,49 @@ fun LocalFmApp(
                     sortOrder = sortOrder,
                     showHidden = showHidden,
                     metaVersion = metaVersion,
-                    onChangeInboxDir = { whitelistInboxDir = it },
+                    onChangeInboxDir = { nextInbox ->
+                        whitelistInboxDir = nextInbox
+                        persistWhitelistState(nextInbox = nextInbox)
+                    },
                     onOpenInboxDir = { target ->
-                        if (!target.exists()) target.mkdirs()
+                        if (!FileOps.existsNoFollow(target)) target.mkdirs()
                         mode = ViewMode.SINGLE
                         loadSingle(target)
                     },
                     onPinchZoom = { applyPinchZoom(it) },
                     onRemove = { key ->
-                        whitelist = whitelist.filterNot { it.key == key }
-                        if (whitelist.isEmpty()) whitelistExcludedKeys = emptySet()
-                        statusText = "Đã gỡ 1 mục khỏi Rổ trắng (còn ${whitelist.size})"
+                        val removedItem = whitelist.firstOrNull { it.key == key }
+                        val nextList = whitelist.filterNot { it.key == key }
+                        val nextExcluded = if (nextList.isEmpty()) {
+                            emptySet()
+                        } else if (removedItem?.isDir == true) {
+                            val prefix = "${removedItem.pathHint.trimEnd('/')}/"
+                            whitelistExcludedKeys.filterNot { k ->
+                                val idx = k.indexOf(':')
+                                val kp = if (idx >= 0) k.substring(idx + 1) else k
+                                kp.startsWith(prefix)
+                            }.toSet()
+                        } else {
+                            whitelistExcludedKeys
+                        }
+                        whitelist = nextList
+                        whitelistExcludedKeys = nextExcluded
+                        persistWhitelistState(nextItems = nextList, nextExcluded = nextExcluded)
+                        statusText = "Đã gỡ 1 mục khỏi Rổ trắng (còn ${nextList.size})"
                     },
                     onExcludeKeys = { keys ->
-                        whitelistExcludedKeys = whitelistExcludedKeys + keys
+                        val nextExcluded = whitelistExcludedKeys + keys
+                        whitelistExcludedKeys = nextExcluded
+                        persistWhitelistState(nextExcluded = nextExcluded)
                     },
                     onClearExcluded = {
                         whitelistExcludedKeys = emptySet()
+                        persistWhitelistState(nextExcluded = emptySet())
                     },
                     onClearAll = {
                         whitelist = emptyList()
                         whitelistExcludedKeys = emptySet()
+                        persistWhitelistState(nextItems = emptyList(), nextExcluded = emptySet())
                         statusText = "Đã xóa sạch Rổ trắng"
                     },
                     onBackHome = { mode = ViewMode.HOME },
@@ -2105,15 +2268,20 @@ fun LocalFmApp(
         )
     }
 
-    // Dialog: Action menu
+    // Dialog: Action menu (zone-aware for LOCAL / TERMUX / DEEP)
     actionItem?.let { item ->
-        val otherDir = when (actionSourceSide) {
-            0 -> rightPane.dir
-            1 -> leftPane.dir
-            else -> null
-        }
-        val canRunWebApp = (!item.isDir && (WebRunnerEngine.isHtmlFile(item.name) || WebRunnerEngine.isZipFile(item.name))) ||
-            (item.isDir && WebRunnerEngine.hasIndexHtml(item.file))
+        val isLocalZone = (item.zone == MediaZone.LOCAL)
+        val otherDir = if (isLocalZone) {
+            when (actionSourceSide) {
+                0 -> rightPane.dir
+                1 -> leftPane.dir
+                else -> null
+            }
+        } else null
+        val canRunWebApp = isLocalZone && (
+            (!item.isDir && (WebRunnerEngine.isHtmlFile(item.name) || WebRunnerEngine.isZipFile(item.name))) ||
+                (item.isDir && WebRunnerEngine.hasIndexHtml(item.file))
+            )
         val runWebLabel = when {
             item.isDir -> "▶ Chạy WebApp (index.html)"
             WebRunnerEngine.isZipFile(item.name) -> "▶ Chạy gói WebGame (.zip)"
@@ -2121,78 +2289,98 @@ fun LocalFmApp(
         }
         ItemActionDialog(
             item = item,
-            canOpenMedia = (FileOps.mediaKindOf(item.file) != null),
+            canOpenMedia = (FileOps.mediaKindOf(item.file) != null || item.uri != null),
             canRunWeb = canRunWebApp,
             runWebLabel = runWebLabel,
             otherPaneDir = otherDir,
-            showJumpParent = (mode == ViewMode.CATEGORY),
+            showJumpParent = (mode == ViewMode.CATEGORY && isLocalZone),
             onDismiss = { actionItem = null },
             onRunWeb = {
                 actionItem = null
-                webSession = when {
-                    item.isDir -> WebSession.LocalDir(item.file, WebRunnerEngine.indexHtmlName(item.file), item.name)
-                    WebRunnerEngine.isZipFile(item.name) -> WebSession.ZipArchive(item.file, item.name)
-                    else -> WebSession.LocalDir(item.file.parentFile ?: root, item.name, item.name)
+                if (isLocalZone) {
+                    webSession = when {
+                        item.isDir -> WebSession.LocalDir(item.file, WebRunnerEngine.indexHtmlName(item.file), item.name)
+                        WebRunnerEngine.isZipFile(item.name) -> WebSession.ZipArchive(item.file, item.name)
+                        else -> WebSession.LocalDir(item.file.parentFile ?: root, item.name, item.name)
+                    }
                 }
             },
             onOpenDoc = {
                 actionItem = null
                 val isHtml = WebRunnerEngine.isHtmlFile(item.name)
                 val isDoc = DocumentStudio.isDocument(item.name)
-                docSession = DocSource.Local(item.file, forceTextEditor = (!isDoc || isHtml))
+                val forceTxt = (!isDoc || isHtml)
+                if (isLocalZone) {
+                    docSession = DocSource.Local(item.file, forceTextEditor = forceTxt)
+                } else {
+                    val u = item.uri
+                    if (u != null) {
+                        docSession = DocSource.Saf(u, item.name, item.size, forceTextEditor = forceTxt)
+                    } else {
+                        statusText = "Không mở được tài liệu ${item.zone.label}"
+                    }
+                }
             },
             onBrowseArchive = {
                 actionItem = null
-                archiveBrowseFile = item.file
+                if (isLocalZone) archiveBrowseFile = item.file
             },
             onExtractArchive = {
                 actionItem = null
-                extractTarget = item.file to null
+                if (isLocalZone) extractTarget = item.file to null
             },
             onCompressItem = {
                 actionItem = null
-                compressTargets = listOf(item.file)
+                if (isLocalZone) compressTargets = listOf(item.file)
             },
             onOpenMediaStudio = { tab ->
                 actionItem = null
-                mediaStudioReq = listOf(item.file) to tab
+                if (isLocalZone) mediaStudioReq = listOf(item.file) to tab
             },
             onOpenWithOther = {
                 actionItem = null
-                openWithOtherApp(item.file)
+                if (isLocalZone) openWithOtherApp(item.file)
             },
             onOpenMedia = {
                 actionItem = null
-                val pool = when (mode) {
-                    ViewMode.CATEGORY -> {
-                        val sel = selectedCategoryFolder
-                        if (sel != null) categoryItems.filter { (it.file.parent ?: "/") == sel } else categoryItems
+                if (!isLocalZone && item.uri != null) {
+                    openZoneMedia(item)
+                } else {
+                    val pool = when (mode) {
+                        ViewMode.CATEGORY -> {
+                            val sel = selectedCategoryFolder
+                            if (sel != null) categoryItems.filter { (it.file.parent ?: "/") == sel } else categoryItems
+                        }
+                        ViewMode.SINGLE -> singlePane.items
+                        ViewMode.DUAL -> if (actionSourceSide == 1) rightPane.items else leftPane.items
+                        ViewMode.HOME, ViewMode.TERMUX, ViewMode.DEEP, ViewMode.WHITELIST, ViewMode.SEARCH, ViewMode.ANALYZER, ViewMode.AI_HUB -> listOf(item)
                     }
-                    ViewMode.SINGLE -> singlePane.items
-                    ViewMode.DUAL -> if (actionSourceSide == 1) rightPane.items else leftPane.items
-                    ViewMode.HOME, ViewMode.TERMUX, ViewMode.DEEP, ViewMode.WHITELIST, ViewMode.SEARCH, ViewMode.ANALYZER, ViewMode.AI_HUB -> listOf(item)
+                    openMedia(item, pool)
                 }
-                openMedia(item, pool)
             },
             onCopyOther = { dest ->
                 actionItem = null
-                copyOrMoveSingleLocal(item.file, dest, isMove = false)
+                if (isLocalZone) copyOrMoveSingleLocal(item.file, dest, isMove = false)
             },
             onMoveOther = { dest ->
                 actionItem = null
-                copyOrMoveSingleLocal(item.file, dest, isMove = true)
+                if (isLocalZone) copyOrMoveSingleLocal(item.file, dest, isMove = true)
             },
             onOpenInDual = {
                 actionItem = null
-                val parent = item.file.parentFile ?: root
-                leftPane = leftPane.copy(dir = parent)
-                mode = ViewMode.DUAL
+                if (isLocalZone) {
+                    val parent = item.file.parentFile ?: root
+                    leftPane = leftPane.copy(dir = parent)
+                    mode = ViewMode.DUAL
+                }
             },
             onJumpParent = {
                 actionItem = null
-                val parent = item.file.parentFile ?: root
-                mode = ViewMode.SINGLE
-                loadSingle(parent)
+                if (isLocalZone) {
+                    val parent = item.file.parentFile ?: root
+                    mode = ViewMode.SINGLE
+                    loadSingle(parent)
+                }
             },
             onRename = {
                 actionItem = null
@@ -2243,7 +2431,7 @@ fun LocalFmApp(
         )
     }
 
-    // Dialog: Rename
+    // Dialog: Rename (zone-aware)
     renameTarget?.let { item ->
         InputNameDialog(
             title = "Đổi tên",
@@ -2252,15 +2440,44 @@ fun LocalFmApp(
             onDismiss = { renameTarget = null },
             onConfirm = { newName ->
                 renameTarget = null
-                BgRunner.run({ FileOps.renameItem(item.file, newName) }) { res ->
-                    statusText = res.fold(
-                        onSuccess = {
-                            FileOps.scanMediaPaths(context, listOf(item.file.path, it.path))
-                            "Đã đổi tên -> ${it.name}"
-                        },
-                        onFailure = { "Lỗi đổi tên: ${it.message}" }
-                    )
-                    refreshVisible()
+                when (item.zone) {
+                    MediaZone.LOCAL -> {
+                        BgRunner.run({ FileOps.renameItem(item.file, newName) }) { res ->
+                            statusText = res.fold(
+                                onSuccess = {
+                                    FileOps.scanMediaPaths(context, listOf(item.file.path, it.path))
+                                    "Đã đổi tên -> ${it.name}"
+                                },
+                                onFailure = { "Lỗi đổi tên: ${it.message}" }
+                            )
+                            refreshVisible()
+                        }
+                    }
+                    MediaZone.TERMUX -> {
+                        val u = item.uri
+                        if (u == null) {
+                            statusText = "Lỗi đổi tên: thiếu URI Termux"
+                        } else {
+                            val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: item.path
+                            val safObj = SafItem(docId, u, item.name, "application/octet-stream", item.isDir, item.size, item.lastModified)
+                            BgRunner.run({ TermuxSafOps.renameItem(context, safObj, newName) }) { res ->
+                                statusText = res.fold(
+                                    onSuccess = { "Đã đổi tên -> $newName" },
+                                    onFailure = { "Lỗi đổi tên: ${it.message}" }
+                                )
+                                refreshVisible()
+                            }
+                        }
+                    }
+                    MediaZone.DEEP -> {
+                        BgRunner.run({ DeepBridgeClient.rename(item.path, newName) }) { res ->
+                            statusText = res.fold(
+                                onSuccess = { "Đã đổi tên -> $newName" },
+                                onFailure = { "Lỗi đổi tên: ${it.message}" }
+                            )
+                            refreshVisible()
+                        }
+                    }
                 }
             }
         )
@@ -2286,7 +2503,7 @@ fun LocalFmApp(
         )
     }
 
-    // Dialog: Delete confirm
+    // Dialog: Delete confirm (zone-aware)
     deleteTarget?.let { item ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -2303,7 +2520,7 @@ fun LocalFmApp(
             confirmButton = {
                 TextButton(onClick = {
                     deleteTarget = null
-                    deleteLocalFiles(listOf(item.file))
+                    deleteFileItemsByZone(listOf(item))
                 }) {
                     Text("Xóa hẳn", color = DangerRed, fontWeight = FontWeight.Bold)
                 }
