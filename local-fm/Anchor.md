@@ -233,3 +233,74 @@ Tổng: 49 file được theo dõi trong Git.
   - `1f20f3b095d9e08ed31e05e77a9247989a3edfa4565e33bf3a46762bdf6ba109  core/parallel_capture.py`
   - `5dd580fb735c7ae45d05e2e8d69a27ffb3bbf81ca286eb25ea64f9342a5e51b6  core/scroller.py`
   - `9b044b73ae6fe3ab00ccdcc95417943d794aad27a4dfbb3f949ff818ef38929a  core/yadb_driver.py`
+
+## D2-1 — Hợp đồng định danh SAF
+
+- Trạng thái: thiết kế được Bosz duyệt; ghi nhận tại phiên 20261218T181657Z-27357.
+- Phạm vi: chuẩn hóa định danh SAF xuyên suốt Local FM; không mở rộng sang D2-2 đến D2-5.
+- Nguyên tắc: tách định danh tài liệu, quyền truy cập và vị trí xuất hiện. Không coi `documentId` là đường dẫn; không phân tích cấu trúc nội bộ của ID.
+- Mô hình miền dự kiến:
+  - `SafDocumentId(providerAuthority, documentId)`: định danh tài liệu trong phạm vi một DocumentsProvider.
+  - `SafAccessScope(treeUri)`: capability truy cập được cấp; giữ nguyên URI gốc, không tự chuẩn hóa hoặc thay thế bằng URI của scope khác.
+  - `SafOccurrence(documentId, accessScope, parentDocumentId)`: một lần xuất hiện của tài liệu dưới một thư mục cha trong một scope cụ thể.
+  - `SafNodeRef` hoặc kiểu tương đương: tham chiếu thao tác phải mang đủ scope và parent khi thao tác phụ thuộc quan hệ cha-con.
+- Quy tắc identity:
+  - Khóa định danh tài liệu là cặp `(providerAuthority, documentId)`.
+  - Authority được lấy từ `treeUri.authority`; từ chối dữ liệu thiếu authority hoặc documentId rỗng.
+  - `documentId` là opaque, có thể chứa `/`, `:`, `%`, Unicode hoặc ký tự phân cách; tuyệt đối không dùng `substringBeforeLast`, `startsWith` hoặc `trimEnd('/')` để suy ra quan hệ.
+  - Một tài liệu có thể có nhiều parent; cùng một tài liệu có thể được truy cập qua nhiều tree URI.
+- Quy tắc occurrence:
+  - Khóa occurrence phải phân biệt `treeUri`, `parentDocumentId` và document identity.
+  - Duyệt/quét không được gộp các occurrence chỉ vì trùng `documentId`.
+  - Traversal phải có giới hạn thời gian/số node và bảo vệ chu trình theo quan hệ thực tế; không thay bằng giả định đường dẫn.
+- Quy tắc khóa lưu trữ:
+  - Khóa nội dung phiên bản mới dùng namespace `saf:v2`.
+  - Thành phần authority và documentId phải được mã hóa riêng bằng Base64URL không padding; không ghép ID thô bằng dấu phân cách.
+  - Khóa occurrence dùng schema có phiên bản và biểu diễn lossless cho scope, parent và document identity.
+  - Không dùng chuỗi hiển thị hoặc `relPath` làm định danh tài liệu.
+- Quy tắc cache:
+  - Cache listing/in-flight giữ `treeUri + parentDocumentId + bộ lọc/sắp xếp`.
+  - Cache mốc sửa đổi và metadata thư mục giữ scope cùng document identity/occurrence tương ứng.
+  - Metadata nội tại có thể dùng document identity; metadata về vị trí, đường dẫn và quyền phải giữ occurrence/access scope.
+  - Thu hồi grant phải vô hiệu hóa cache phụ thuộc scope đó.
+- Quy tắc quan hệ cha-con:
+  - Ưu tiên API quan hệ tài liệu của `DocumentsContract` khi hệ điều hành hỗ trợ.
+  - API thấp hơn phải kiểm tra bằng đồ thị parent-child truy vấn thật, có giới hạn và chống chu trình.
+  - Clipboard và transfer phải lưu source tree URI cùng source parent; không suy parent từ documentId.
+  - Move/remove phải dùng đúng source parent và destination parent; phân biệt xóa tài liệu với gỡ một quan hệ parent cụ thể.
+- Quy tắc Search/AI:
+  - FTS/OCR/ASR/Vector dùng document identity cho nội dung; ánh xạ kết quả về các occurrence còn truy cập được.
+  - Một content record có thể ánh xạ tới nhiều occurrence; không để khóa nội dung làm mất vị trí xuất hiện.
+  - Search hit, AI media source và thao tác mở file phải giữ được access scope chính xác.
+- Quy tắc whitelist/QR:
+  - Exclusion mới phải nhắm đúng occurrence theo hợp đồng đã phiên bản hóa.
+  - Exclusion legacy `saf:<docId>` thiếu authority/tree/parent phải được giữ nguyên dưới dạng legacy không phân giải; xử lý bảo thủ để tránh vô tình đưa dữ liệu bị loại trừ vào ZIP.
+  - Whitelist SAF mới phải lưu parentDocumentId cùng treeUri và documentId.
+  - Whitelist cũ thiếu parent không được tự suy parent bằng cách cắt documentId; giữ trạng thái legacy bảo thủ cho đến khi có cách phân giải đáng tin cậy.
+- Quy tắc migration:
+  - Đọc được schema cũ và mới trong giai đoạn chuyển tiếp.
+  - Không xóa khóa `saf:<docId>` chưa phân giải; không tự gán authority hoặc parent khi thiếu provenance.
+  - Chỉ chuyển legacy khi có provenance đủ tin cậy và snapshot SAF hoàn tất chứng minh ánh xạ; nếu scan thiếu, timeout, lỗi quyền hoặc grant bị thu hồi thì giữ nguyên dữ liệu legacy.
+  - Không prune dữ liệu SAF dựa trên snapshot không hoàn chỉnh.
+  - Rebuild/reindex phải có checkpoint, xác minh số lượng và tính toàn vẹn trước khi chuyển trạng thái sử dụng; giữ dữ liệu cũ cho đến khi migration được xác nhận.
+  - Mọi thay đổi schema phải có dual-read/compatibility và đường kiểm tra phục hồi; không xóa DB cũ trong cùng lượt chuyển đổi.
+- Phạm vi source cần phối hợp khi triển khai: `TermuxSafOps.kt`, `FileTransferEngine.kt`, `StorageAnalyzerEngine.kt`, `SearchEngine.kt`, `FileOps.kt`, `AiIndexService.kt`, `SearchIndexStore.kt`, `MediaOcrStore.kt`, `AudioAsrStore.kt`, `SemanticAiStore.kt`, `WhitelistStore.kt`, `WhitelistUi.kt`, `FileBrowserUi.kt`, `QrDropServer.kt`, `WebRunnerUi.kt`, `SearchUi.kt` và mọi call-site được xác nhận khi re-fetch source.
+- Ma trận kiểm thử bắt buộc:
+  1. Cùng chuỗi documentId dưới hai authority khác nhau.
+  2. Một document có nhiều parent trong cùng provider.
+  3. Một document truy cập qua nhiều tree URI.
+  4. ID chứa `/`, `:`, `%`, Unicode và ký tự phân cách.
+  5. Grant bị thu hồi khi cache đang có dữ liệu.
+  6. Copy/cut/move/remove dùng đúng source parent và destination parent.
+  7. Search/FTS/OCR/ASR/Vector/AI mở đúng occurrence.
+  8. Whitelist legacy được giữ; QR ZIP không rò dữ liệu bị loại trừ.
+  9. Scan bị hủy/timeout/lỗi không prune index hợp lệ.
+  10. Cache đồng thời không rò dữ liệu giữa các scope.
+  11. Đo cold/warm performance và so sánh với baseline trước thay đổi.
+- Chia chặng đã duyệt:
+  - D2-1A: hợp đồng identity, occurrence, cache, parent relationship và migration — chặng hiện tại.
+  - D2-1B: model SAF cốt lõi, `TermuxSafOps`, clipboard/transfer, cache, `FolderMetaCache`, `UnifiedIndexSync`.
+  - D2-1C: Search, FTS/OCR/ASR/Vector, AI Index, Whitelist, FileBrowser, QR ZIP và các call-site liên quan.
+  - D2-1D: migration tests, kiểm thử hồi quy, xác minh toàn vẹn, hiệu năng, Debug build và Git checks.
+- Điều kiện dừng: bất kỳ migration ambiguity, scan không hoàn chỉnh, grant lỗi, test mất dữ liệu hoặc diff ngoài phạm vi đều phải dừng tại trạm lỗi; không tự rollback hoặc xóa dữ liệu cũ.
+- Giới hạn bằng chứng: đây là hợp đồng thiết kế. Nó không chứng minh collision đã xảy ra trên thiết bị, không chứng minh runtime hiện tại và không xác nhận bất kỳ kiểm thử nào đã PASS.

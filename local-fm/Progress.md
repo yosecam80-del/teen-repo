@@ -395,3 +395,14 @@ Chỉ tạo từng hồ sơ khi đến giai đoạn tương ứng và đã xác 
 - **Đồng bộ Cloud theo output người dùng:** push thành công trên nhánh `main`, commit `eeed44c4c3380abfdc63194d5d68f88299e780cf`; Local và origin/main được báo khớp tại thời điểm push.
 - **Khép lỗi định dạng:** checkpoint này chuẩn hóa phần cuối file, loại bỏ dòng trống thừa; kết quả chỉ được xác nhận sau hậu kiểm của phiên hiện tại.
 - **Giới hạn:** việc push trước đó không thay thế hậu kiểm Local; không suy diễn PASS cho đến khi `git diff --check` và kiểm tra trạng thái sau thay đổi đạt.
+
+## D2-1A — Chốt hợp đồng định danh SAF
+
+- Phiên ghi hồ sơ: `20261218T181657Z-27357`.
+- Cloud: đã đọc hai sổ mới nhất trên default branch và rà source SAF liên quan; Cloud chỉ dùng đọc, không ghi.
+- Quyết định: tách document identity `(providerAuthority, documentId)`, access scope `treeUri` và occurrence `(treeUri, parentDocumentId, documentId)`.
+- Migration: khóa `saf:<docId>` và exclusion legacy thiếu ngữ cảnh phải được bảo toàn; không tự gán authority/parent, không prune khi snapshot không hoàn chỉnh.
+- Source Local: chưa sửa Kotlin, chưa đổi schema DB, chưa chạy migration, chưa build, chưa cài app và chưa kiểm thử runtime trong chặng này.
+- Lệnh hiện tại chỉ ghi hợp đồng vào `Anchor.md` và checkpoint vào `Progress.md`; backup, snapshot, diff, hash và Git state được giữ theo session.
+- Trạng thái sau lệnh phải được xác định bằng hậu kiểm động; nếu bất kỳ bước nào lỗi thì dừng, giữ nguyên bằng chứng và không rollback.
+- Bước tiếp theo sau khi checkpoint này PASS: D2-1B — triển khai model SAF cốt lõi và các luồng cache/clipboard/transfer; trước khi vá phải re-fetch đúng source Cloud và đối chiếu Local baseline.
