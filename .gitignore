@@ -1,0 +1,2 @@
+/local-fm/artifacts/*
+!/local-fm/artifacts/build.sh
