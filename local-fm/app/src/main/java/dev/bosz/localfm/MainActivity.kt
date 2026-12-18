@@ -1,0 +1,317 @@
+package dev.bosz.localfm
+
+import android.Manifest
+import android.app.PictureInPictureParams
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+
+data class ExternalOpenRequest(
+    val uri: Uri,
+    val mimeType: String?,
+    val displayName: String,
+    val token: Long
+)
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        private val uiVisible = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun isUiVisibleNow(): Boolean = uiVisible.get()
+    }
+
+    private val hasStoragePerm = mutableStateOf(false)
+    private val storageInfo = mutableStateOf(StorageInfo(0L, 1L, 0L, 0f))
+    private val isInPipMode = mutableStateOf(false)
+    private val termuxTreeUri = mutableStateOf<Uri?>(null)
+    private val externalOpen = mutableStateOf<ExternalOpenRequest?>(null)
+    private val bgUnloadHandler = Handler(Looper.getMainLooper())
+    private val bgUnloadRunnable = Runnable {
+        if (!uiVisible.get() && !AiIndexService.isRunningNow() && !isInPipMode.value) {
+            Siglip2Engine.unloadIfIdle(minIdleMs = 0L)
+            WhisperAsrEngine.unloadIfIdle(minIdleMs = 0L)
+        }
+    }
+
+    private val pickTermuxTree = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            saveTermuxTreeUri(uri)
+            termuxTreeUri.value = uri
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AiModelHub.init(applicationContext)
+        FmTheme.init(applicationContext)
+        termuxTreeUri.value = loadTermuxTreeUri()
+        refreshState()
+        handleIncomingIntent(intent)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        setContent {
+            val activePal = FmTheme.c
+            @Suppress("DEPRECATION")
+            run {
+                val barHex = if (activePal.isObsidian) "#040406" else "#090B10"
+                window.statusBarColor = AndroidColor.parseColor(barHex)
+                window.navigationBarColor = AndroidColor.parseColor(barHex)
+            }
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = activePal.accent,
+                    background = activePal.bg,
+                    surface = activePal.surface,
+                    surfaceVariant = activePal.surfaceAlt,
+                    onPrimary = activePal.bg,
+                    onBackground = activePal.textMain,
+                    onSurface = activePal.textMain
+                )
+            ) {
+                CompositionLocalProvider(
+                    LocalPipController provides PipController(
+                        isInPip = isInPipMode.value,
+                        enterPip = { enterVideoPip() }
+                    ),
+                    LocalTermuxSaf provides TermuxSafController(
+                        treeUri = termuxTreeUri.value,
+                        requestConnect = { launchTermuxPicker() },
+                        disconnect = { clearTermuxTreeUri() }
+                    )
+                ) {
+                    LocalFmApp(
+                        hasStoragePerm = hasStoragePerm.value,
+                        storage = storageInfo.value,
+                        onRequestPermission = { requestStorageAccess() },
+                        onRefreshStorage = { refreshState() },
+                        externalOpen = externalOpen.value,
+                        onConsumeExternalOpen = { externalOpen.value = null },
+                        onOpenDefaultAppSettings = { openDefaultAppSettings() }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        uiVisible.set(true)
+        bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshState()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        uiVisible.set(false)
+        if (!isChangingConfigurations && !isInPipMode.value) {
+            bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+            bgUnloadHandler.postDelayed(bgUnloadRunnable, 4_000L)
+        }
+    }
+
+    override fun onDestroy() {
+        uiVisible.set(false)
+        bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            VideoThumbCache.trimMemory()
+            if (!AiIndexService.isRunningNow() && !isInPipMode.value) {
+                bgUnloadHandler.removeCallbacks(bgUnloadRunnable)
+                Siglip2Engine.unloadIfIdle(minIdleMs = 0L)
+                WhisperAsrEngine.unloadIfIdle(minIdleMs = 0L)
+            }
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val act = intent.action
+        if (act != Intent.ACTION_VIEW && act != Intent.ACTION_EDIT) return
+        val uri = intent.data ?: return
+        val mime = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+        val name = resolveDisplayName(uri)
+        externalOpen.value = ExternalOpenRequest(
+            uri = uri,
+            mimeType = mime,
+            displayName = name,
+            token = System.nanoTime()
+        )
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        if (uri.scheme == "file") {
+            return java.io.File(uri.path ?: "").name.ifEmpty { "tep_ngoai" }
+        }
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val n = c.getString(idx)
+                        if (!n.isNullOrBlank()) return n
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "tep_ngoai"
+    }
+
+    private fun openDefaultAppSettings() {
+        val pkgUri = Uri.parse("package:$packageName")
+        val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, pkgUri))
+            }.isSuccess
+        } else {
+            false
+        }
+        if (!opened) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri))
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode.value = isInPictureInPictureMode
+    }
+
+    private fun enterVideoPip() {
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }
+    }
+
+    private fun launchTermuxPicker() {
+        runCatching {
+            val hint = Uri.parse("content://com.termux.documents/tree/%2Fdata%2Fdata%2Fcom.termux%2Ffiles%2Fhome")
+            pickTermuxTree.launch(hint)
+        }.onFailure {
+            runCatching { pickTermuxTree.launch(null) }
+        }
+    }
+
+    private fun prefs() = getSharedPreferences("localfm_prefs", Context.MODE_PRIVATE)
+
+    private fun saveTermuxTreeUri(uri: Uri) {
+        prefs().edit().putString("termux_tree_uri", uri.toString()).apply()
+    }
+
+    private fun clearTermuxTreeUri() {
+        prefs().edit().remove("termux_tree_uri").apply()
+        termuxTreeUri.value = null
+    }
+
+    private fun loadTermuxTreeUri(): Uri? {
+        val raw = prefs().getString("termux_tree_uri", null) ?: return null
+        val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return null
+        val granted = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        return if (granted) uri else null
+    }
+
+    private fun refreshState() {
+        hasStoragePerm.value = checkStoragePermission()
+        storageInfo.value = readStorageInfo()
+    }
+
+    private fun checkStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }.onFailure {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
+        } else {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ),
+                1001
+            )
+        }
+    }
+
+    private fun readStorageInfo(): StorageInfo = runCatching {
+        val st = StatFs(Environment.getExternalStorageDirectory().path)
+        val total = st.totalBytes.coerceAtLeast(1L)
+        val free = st.availableBytes.coerceAtLeast(0L)
+        val used = (total - free).coerceAtLeast(0L)
+        StorageInfo(used, total, free, used.toFloat() / total.toFloat())
+    }.getOrElse { StorageInfo(0L, 1L, 0L, 0f) }
+}

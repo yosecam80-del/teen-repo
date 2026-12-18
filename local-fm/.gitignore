@@ -1,0 +1,25 @@
+# Gradle & Kotlin build artifacts
+.gradle/
+.kotlin/
+build/
+app/build/
+*/build/
+.cxx/
+
+# Local machine & SDK overrides (managed by android-build)
+local.properties
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+captures/
+
+# Keystores & secrets (never push to cloud repo)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+.env
+.env.*

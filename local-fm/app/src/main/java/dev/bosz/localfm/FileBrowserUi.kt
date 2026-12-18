@@ -1,0 +1,3368 @@
+package dev.bosz.localfm
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.defaultMinSize
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+private val BgDark: Color get() = FmTheme.c.bg
+private val CardDark: Color get() = FmTheme.c.surface
+private val CardAlt: Color get() = FmTheme.c.surfaceAlt
+private val AccentBlue: Color get() = FmTheme.c.accent
+private val TextMain: Color get() = FmTheme.c.textMain
+private val TextSub: Color get() = FmTheme.c.textSub
+private val DangerRed: Color get() = FmTheme.c.danger
+
+private object BgRunner {
+    private val pool = Executors.newFixedThreadPool(4)
+    private val main = Handler(Looper.getMainLooper())
+
+    fun <T> run(work: () -> T, onResult: (T) -> Unit) {
+        pool.execute {
+            val res = work()
+            main.post { onResult(res) }
+        }
+    }
+}
+
+private val LocalMediaOpener = staticCompositionLocalOf<(FileItem, List<FileItem>) -> Unit> { { _, _ -> } }
+
+private enum class ViewMode { HOME, SINGLE, CATEGORY, DUAL, TERMUX, DEEP, WHITELIST, SEARCH, ANALYZER, AI_HUB }
+
+private val LocalArchiveOpener = compositionLocalOf<(File) -> Unit> { {} }
+
+private data class ClipboardActions(
+    val copyOne: (FileItem) -> Unit = {},
+    val cutOne: (FileItem) -> Unit = {},
+    val selectOne: (FileItem) -> Unit = {},
+    val addWhitelistOne: (FileItem) -> Unit = {}
+)
+
+private val LocalClipboardActions = staticCompositionLocalOf { ClipboardActions() }
+
+private data class PaneState(
+    val dir: File,
+    val items: List<FileItem> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null
+)
+
+@Composable
+fun LocalFmApp(
+    hasStoragePerm: Boolean,
+    storage: StorageInfo,
+    onRequestPermission: () -> Unit,
+    onRefreshStorage: () -> Unit,
+    externalOpen: ExternalOpenRequest? = null,
+    onConsumeExternalOpen: () -> Unit = {},
+    onOpenDefaultAppSettings: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val root = remember { FileOps.rootStorage }
+    val dlDir = remember { FileOps.downloadDir.takeIf { it.exists() } ?: root }
+    val singleSeq = remember { AtomicLong(0L) }
+    val leftSeq = remember { AtomicLong(0L) }
+    val rightSeq = remember { AtomicLong(0L) }
+    val catSeq = remember { AtomicLong(0L) }
+
+    var mode by remember { mutableStateOf(ViewMode.HOME) }
+    var showHidden by remember { mutableStateOf(false) }
+    var sortOrder by remember { mutableStateOf(SortOrder.NEWEST) }
+    var showSortDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showNavMenu by remember { mutableStateOf(false) }
+    var showDisplayDialog by remember { mutableStateOf(false) }
+    var mediaDisplayMode by remember { mutableStateOf(DisplayMode.GRID_MEDIUM) }
+    var listDisplayMode by remember { mutableStateOf(DisplayMode.GRID_MEDIUM) }
+    var searchDisplayMode by remember { mutableStateOf(DisplayMode.LIST) }
+    var selectedCategoryFolder by remember { mutableStateOf<String?>(null) }
+    var mediaSession by remember { mutableStateOf<MediaViewerSession?>(null) }
+    var docSession by remember { mutableStateOf<DocSource?>(null) }
+    var webSession by remember { mutableStateOf<WebSession?>(null) }
+    var webReloadToken by remember { mutableStateOf(0) }
+    var statusText by remember { mutableStateOf("Sẵn sàng • Ngoại tuyến 100% • 0 quyền mạng") }
+
+    var singlePane by remember { mutableStateOf(PaneState(root)) }
+    var leftPane by remember { mutableStateOf(PaneState(root)) }
+    var rightPane by remember { mutableStateOf(PaneState(dlDir)) }
+    var activeDualSide by remember { mutableStateOf(0) } // 0 = left, 1 = right
+
+    var activeCategory by remember { mutableStateOf<MediaCategory?>(null) }
+    var categoryItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
+    var activeMediaZone by remember { mutableStateOf(MediaZone.LOCAL) }
+    var mediaZonePicker by remember { mutableStateOf<MediaZone?>(null) }
+    var categoryLoading by remember { mutableStateOf(false) }
+
+    var actionItem by remember { mutableStateOf<FileItem?>(null) }
+    var actionSourceSide by remember { mutableStateOf<Int?>(null) }
+    var renameTarget by remember { mutableStateOf<FileItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<FileItem?>(null) }
+    var createFolderParent by remember { mutableStateOf<File?>(null) }
+    var detailTarget by remember { mutableStateOf<FileItem?>(null) }
+    var archiveBrowseFile by remember { mutableStateOf<File?>(null) }
+    var compressTargets by remember { mutableStateOf<List<File>?>(null) }
+    var mediaStudioReq by remember { mutableStateOf<Pair<List<File>, MediaStudioTab>?>(null) }
+    var extractTarget by remember { mutableStateOf<Pair<File, Set<String>?>?>(null) }
+    var archiveProgress by remember { mutableStateOf<ArchiveProgress?>(null) }
+    var archiveHandle by remember { mutableStateOf<ArchiveTaskHandle?>(null) }
+
+    val isVisualMediaContext = (mode == ViewMode.CATEGORY &&
+        (activeCategory == MediaCategory.IMAGES || activeCategory == MediaCategory.VIDEOS))
+    val currentDisplayMode = when {
+        mode == ViewMode.SEARCH -> searchDisplayMode
+        isVisualMediaContext -> mediaDisplayMode
+        else -> listDisplayMode
+    }
+
+    fun updateDisplayMode(next: DisplayMode) {
+        when {
+            mode == ViewMode.SEARCH -> searchDisplayMode = next
+            isVisualMediaContext -> mediaDisplayMode = next
+            else -> listDisplayMode = next
+        }
+        statusText = "Kiểu xem: ${next.label}"
+    }
+
+    fun applyPinchZoom(zoomIn: Boolean) {
+        val next = stepGridZoom(currentDisplayMode, zoomIn)
+        if (next != currentDisplayMode) {
+            updateDisplayMode(next)
+        }
+    }
+
+    var termuxBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var termuxPasteDest by remember { mutableStateOf<SafPasteDest?>(null) }
+    var deepBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var deepPasteDest by remember { mutableStateOf<DeepPasteDest?>(null) }
+    var deepReloadTrigger by remember { mutableStateOf(0) }
+    var deepConnected by remember { mutableStateOf(DeepBridgeClient.currentStatus().connected) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val l: (DeepBridgeStatus) -> Unit = { st -> deepConnected = st.connected }
+        DeepBridgeClient.addListener(l)
+        onDispose { DeepBridgeClient.removeListener(l) }
+    }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var whitelist by remember { mutableStateOf<List<WhitelistItem>>(emptyList()) }
+    var showDataBackupDialog by remember { mutableStateOf(false) }
+    var whitelistExcludedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var whitelistInboxDir by remember { mutableStateOf(File(root, "Download/LocalFM-Inbox")) }
+    var whitelistBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var searchBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var analyzerBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var searchPrevMode by remember { mutableStateOf(ViewMode.HOME) }
+    var searchInitialScope by remember { mutableStateOf(SearchScope.ALL_ZONES) }
+    var searchTargets by remember { mutableStateOf<List<SearchTarget>>(emptyList()) }
+    var searchContextTarget by remember { mutableStateOf<SearchTarget?>(null) }
+    var searchUseRelevanceSort by remember { mutableStateOf(true) }
+    var searchReloadTick by remember { mutableStateOf(0) }
+
+    fun addSearchTargets(newTargets: List<SearchTarget>) {
+        if (newTargets.isEmpty()) return
+        val existing = searchTargets.map { it.key }.toHashSet()
+        val added = newTargets.filter { existing.add(it.key) }
+        if (added.isNotEmpty()) {
+            searchTargets = searchTargets + added
+            statusText = "Đã thêm ${added.size} mục vào 🎯 Đích tìm (tổng ${searchTargets.size})"
+        } else {
+            statusText = "Các mục chọn đã có sẵn trong 🎯 Đích tìm"
+        }
+    }
+
+    fun captureCurrentSearchContext(): SearchTarget? = when (mode) {
+        ViewMode.SINGLE -> SearchTarget.LocalPath(singlePane.dir.path, true)
+        ViewMode.DUAL -> {
+            val d = if (activeDualSide == 0) leftPane.dir else rightPane.dir
+            SearchTarget.LocalPath(d.path, true)
+        }
+        ViewMode.CATEGORY -> activeCategory?.let { SearchTarget.MediaGroup(it, selectedCategoryFolder) }
+        ViewMode.TERMUX -> termuxPasteDest?.let { SearchTarget.SafPath(it.treeUri, it.docId, true, it.label) }
+        ViewMode.DEEP -> SearchTarget.DeepPath(deepPasteDest?.dirPath ?: DeepBridgeProto.DEEP_DATA, true)
+        else -> null
+    }
+    var rangeAnchors by remember { mutableStateOf<List<String>>(emptyList()) }
+    var clipboard by remember { mutableStateOf<FileClipboard?>(null) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var activeTransfer by remember { mutableStateOf<TransferProgress?>(null) }
+    var activeTransferHandle by remember { mutableStateOf<TransferHandle?>(null) }
+    var metaVersion by remember { mutableStateOf(0) }
+
+    // Tự bỏ chọn khi chuyển sang thư mục hoặc màn hình khác
+    LaunchedEffect(mode, singlePane.dir.path, leftPane.dir.path, rightPane.dir.path, selectedCategoryFolder) {
+        selectedPaths = emptySet()
+        rangeAnchors = emptyList()
+    }
+
+    // Don tep gui tu ung dung ngoai (ACTION_VIEW / ACTION_EDIT)
+    LaunchedEffect(externalOpen?.token) {
+        val req = externalOpen ?: return@LaunchedEffect
+        val mime = (req.mimeType ?: "").lowercase(java.util.Locale.ROOT)
+        val fakeFile = if (req.uri.scheme == "file" && !req.uri.path.isNullOrBlank()) {
+            File(req.uri.path!!)
+        } else {
+            File("/external/${req.displayName}")
+        }
+        val mediaKind = FileOps.mediaKindOf(File(req.displayName)) ?: when {
+            mime.startsWith("image/") -> MediaKind.IMAGE
+            mime.startsWith("video/") -> MediaKind.VIDEO
+            mime.startsWith("audio/") -> MediaKind.AUDIO
+            else -> null
+        }
+        if (mediaKind != null) {
+            val item = FileItem(fakeFile, req.displayName, fakeFile.path, false, 0L, System.currentTimeMillis())
+            val uriMap = if (req.uri.scheme == "file") emptyMap() else mapOf(fakeFile.path to req.uri)
+            mediaSession = MediaViewerSession(mediaKind, listOf(item), 0, uriMap)
+        } else if (req.uri.scheme == "file" && fakeFile.exists()) {
+            val isDoc = DocumentStudio.isDocument(req.displayName)
+            DocumentEditorActivity.launch(context, DocSource.Local(fakeFile, forceTextEditor = !isDoc))
+        } else {
+            val isDoc = DocumentStudio.isDocument(req.displayName) || mime == "application/pdf"
+            DocumentEditorActivity.launch(context, DocSource.Saf(req.uri, req.displayName, 0L, forceTextEditor = !isDoc))
+        }
+        statusText = "Đang mở từ ngoài: ${req.displayName}"
+        onConsumeExternalOpen()
+    }
+
+    fun openWithOtherApp(file: File) {
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val ext = file.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = android.content.Intent.createChooser(viewIntent, "Mở ${file.name} bằng...")
+            context.startActivity(chooser)
+        }.onFailure { e ->
+            statusText = "Không mở được bằng ứng dụng khác: ${e.message}"
+        }
+    }
+
+    // Quet ngam san nhom tep an ngay khi mo app de gat nut la hien tuc thi
+    LaunchedEffect(hasStoragePerm) {
+        if (hasStoragePerm) {
+            FileOps.prewarmHiddenCache(context, root)
+        }
+    }
+
+    fun loadSingle(dir: File, silent: Boolean = false) {
+        val token = singleSeq.incrementAndGet()
+        val keepOld = silent && singlePane.dir.path == dir.path && singlePane.items.isNotEmpty()
+        if (!keepOld) {
+            val cached = FileOps.getCachedDir(dir.path, showHidden, sortOrder)
+            if (cached != null) {
+                singlePane = PaneState(dir, cached, false, null)
+            } else {
+                singlePane = singlePane.copy(dir = dir, loading = true, error = null)
+            }
+        }
+        BgRunner.run({ FileOps.listDir(dir, showHidden, sortOrder) }) { res ->
+            if (singleSeq.get() != token) return@run
+            singlePane = res.fold(
+                onSuccess = { PaneState(dir, it, false, null) },
+                onFailure = { PaneState(dir, emptyList(), false, it.message ?: "Lỗi đọc thư mục") }
+            )
+        }
+    }
+
+    fun loadDual(side: Int, dir: File, silent: Boolean = false) {
+        val seq = if (side == 0) leftSeq else rightSeq
+        val token = seq.incrementAndGet()
+        val cur = if (side == 0) leftPane else rightPane
+        val keepOld = silent && cur.dir.path == dir.path && cur.items.isNotEmpty()
+        if (!keepOld) {
+            val cached = FileOps.getCachedDir(dir.path, showHidden, sortOrder)
+            val next = if (cached != null) PaneState(dir, cached, false, null)
+            else cur.copy(dir = dir, loading = true, error = null)
+            if (side == 0) leftPane = next else rightPane = next
+        }
+        BgRunner.run({ FileOps.listDir(dir, showHidden, sortOrder) }) { res ->
+            if (seq.get() != token) return@run
+            val next = res.fold(
+                onSuccess = { PaneState(dir, it, false, null) },
+                onFailure = { PaneState(dir, emptyList(), false, it.message ?: "Lỗi đọc thư mục") }
+            )
+            if (side == 0) leftPane = next else rightPane = next
+        }
+    }
+
+    val termuxTreeUri = LocalTermuxSaf.current.treeUri
+
+    fun loadCategory(
+        cat: MediaCategory,
+        zone: MediaZone,
+        silent: Boolean = false,
+        termuxTreeUri: Uri?,
+        deepConnected: Boolean
+    ) {
+        val token = catSeq.incrementAndGet()
+        val keepOld = silent && activeCategory == cat && activeMediaZone == zone && categoryItems.isNotEmpty()
+        activeCategory = cat
+        activeMediaZone = zone
+        if (!keepOld) {
+            categoryLoading = true
+            categoryItems = emptyList()
+        }
+        val t0 = System.currentTimeMillis()
+        val termuxOk = zone == MediaZone.TERMUX && termuxTreeUri != null
+        val deepOk = zone == MediaZone.DEEP && deepConnected
+        BgRunner.run({
+            val local = if (zone == MediaZone.LOCAL) {
+                FileOps.scanCategory(context, root, cat, sortOrder, showHidden)
+            } else {
+                emptyList()
+            }
+            val saf = if (termuxOk) {
+                termuxTreeUri?.let { treeUri ->
+                    UnifiedIndexSync.currentSafEntries().ifEmpty {
+                        val (scanned, _) = UnifiedIndexSync.scanSafSnapshot(context, treeUri)
+                        UnifiedIndexSync.updateSafSnapshot(scanned)
+                        scanned
+                    }
+                } ?: emptyList()
+            } else {
+                emptyList()
+            }
+            val deep = if (deepOk) {
+                UnifiedIndexSync.currentDeepEntries().ifEmpty {
+                    val (scanned, _) = UnifiedIndexSync.scanDeepSnapshot()
+                    UnifiedIndexSync.updateDeepSnapshot(scanned)
+                    scanned
+                }
+            } else {
+                emptyList()
+            }
+            FileOps.mergeCategoryZones(
+                context = context,
+                root = root,
+                category = cat,
+                sortOrder = sortOrder,
+                showHidden = showHidden,
+                zone = zone,
+                local = local,
+                saf = saf,
+                deep = deep,
+                termuxTreeUri = termuxTreeUri
+            )
+        }) { list ->
+            if (catSeq.get() != token) return@run
+            val ms = System.currentTimeMillis() - t0
+            categoryItems = list
+            categoryLoading = false
+            statusText = "${cat.label} • ${zone.label}: ${list.size} mục • ${ms} ms"
+        }
+    }
+
+    fun openZoneMedia(item: FileItem) {
+        val uri = item.uri ?: return
+        val ext = item.name.substringAfterLast('.', "").lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: "application/octet-stream"
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        }.onFailure {
+            statusText = "Không mở được tệp ${item.zone.label}"
+        }
+    }
+
+    fun refreshVisible(silent: Boolean = false) {
+        onRefreshStorage()
+        FileOps.invalidateCategoryCache()
+        FileOps.invalidateMtimeCache()
+        TermuxSafOps.invalidateMtimeCache()
+        DeepDirListCache.invalidateAll()
+        FolderMetaCache.invalidateAll()
+        metaVersion++
+        when (mode) {
+            ViewMode.SINGLE -> loadSingle(singlePane.dir, silent = silent)
+            ViewMode.DUAL -> {
+                loadDual(0, leftPane.dir, silent = silent)
+                loadDual(1, rightPane.dir, silent = silent)
+            }
+            ViewMode.CATEGORY -> activeCategory?.let { loadCategory(it, activeMediaZone, silent = silent, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
+            ViewMode.TERMUX -> Unit
+            ViewMode.DEEP -> deepReloadTrigger++
+            ViewMode.WHITELIST -> {
+                val updated = whitelist.mapNotNull { entry ->
+                    when (entry) {
+                        is WhitelistItem.Local -> {
+                            val f = File(entry.path)
+                            if (f.exists()) WhitelistItem.fromLocalFile(f) else null
+                        }
+                        else -> entry
+                    }
+                }
+                val removed = whitelist.size - updated.size
+                whitelist = updated
+                if (removed > 0) {
+                    statusText = "Đã làm mới Rổ trắng (gỡ $removed mục không còn tồn tại)"
+                }
+            }
+            ViewMode.SEARCH -> searchReloadTick++
+            ViewMode.AI_HUB -> Unit
+            ViewMode.HOME, ViewMode.ANALYZER -> Unit
+        }
+        if (mode != ViewMode.CATEGORY && hasStoragePerm) {
+            FileOps.prewarmHiddenCache(context, root)
+        }
+    }
+
+    fun toggleSelect(item: FileItem) {
+        if (item.path in selectedPaths) {
+            selectedPaths = selectedPaths - item.path
+            rangeAnchors = rangeAnchors.filterNot { it == item.path }
+        } else {
+            selectedPaths = selectedPaths + item.path
+            rangeAnchors = rangeAnchors + item.path
+        }
+    }
+
+    fun addToWhitelist(incoming: List<WhitelistItem>) {
+        if (incoming.isEmpty()) return
+        val incomingKeys = incoming.map { it.key }.toSet()
+        if (whitelistExcludedKeys.any { it in incomingKeys }) {
+            whitelistExcludedKeys = whitelistExcludedKeys - incomingKeys
+        }
+        val existingKeys = whitelist.map { it.key }.toHashSet()
+        val fresh = incoming.filter { it.key !in existingKeys }
+        if (fresh.isEmpty()) {
+            statusText = "Các mục chọn đã có sẵn trong Rổ trắng (${whitelist.size})"
+        } else {
+            whitelist = whitelist + fresh
+            statusText = "Đã thêm ${fresh.size} mục vào Rổ trắng (tổng ${whitelist.size})"
+        }
+    }
+
+    fun visibleSelectableItems(): List<FileItem> = when (mode) {
+        ViewMode.SINGLE -> singlePane.items
+        ViewMode.CATEGORY -> {
+            val sel = selectedCategoryFolder
+            if (sel != null) {
+                categoryItems.filter { (it.file.parent ?: "/") == sel }
+            } else {
+                categoryItems.map { it.file.parent ?: "/" }.distinct().map { p ->
+                    val f = File(p)
+                    FileItem(
+                        file = f,
+                        name = f.name.ifEmpty { "/" },
+                        path = p,
+                        isDir = true,
+                        size = 0L,
+                        lastModified = f.lastModified()
+                    )
+                }
+            }
+        }
+        ViewMode.DUAL -> {
+            val rightSet = rightPane.items.map { it.path }.toHashSet()
+            if (selectedPaths.any { it in rightSet }) rightPane.items else leftPane.items
+        }
+        else -> emptyList()
+    }
+
+    fun selectAllVisible() {
+        val allPaths = visibleSelectableItems().map { it.path }.toSet()
+        rangeAnchors = emptyList()
+        selectedPaths = if (allPaths.isNotEmpty() && selectedPaths.containsAll(allPaths)) {
+            emptySet()
+        } else {
+            allPaths
+        }
+    }
+
+    fun selectRangeVisible() {
+        val list = visibleSelectableItems()
+        val indexByPath = HashMap<String, Int>(list.size * 2)
+        list.forEachIndexed { idx, it -> indexByPath[it.path] = idx }
+        val anchorIndices = rangeAnchors.mapNotNull { indexByPath[it] }
+        if (anchorIndices.size >= 2) {
+            val pair = anchorIndices.takeLast(2)
+            val lo = minOf(pair[0], pair[1])
+            val hi = maxOf(pair[0], pair[1])
+            selectedPaths = selectedPaths + list.subList(lo, hi + 1).map { it.path }
+            rangeAnchors = emptyList()
+            statusText = "Đã chốt đoạn (${hi - lo + 1} mục) — tick đầu/cuối mới để chọn thêm đoạn"
+        }
+    }
+
+    fun putClipboardItems(clipMode: ClipboardMode, items: List<ClipboardItem>) {
+        if (items.isEmpty()) return
+        clipboard = FileClipboard(clipMode, items)
+        selectedPaths = emptySet()
+        rangeAnchors = emptyList()
+        val verb = if (clipMode == ClipboardMode.COPY) "chép" else "cắt"
+        statusText = "Đã lưu ${items.size} mục để $verb — mở thư mục đích rồi bấm Dán"
+    }
+
+    fun putClipboard(clipMode: ClipboardMode, paths: List<String>) {
+        putClipboardItems(clipMode, paths.map { ClipboardItem.Local(it) })
+    }
+
+    fun pruneSafClipboard(deletedDocIds: Set<String>) {
+        if (deletedDocIds.isEmpty()) return
+        clipboard?.let { c ->
+            val rem = c.items.filterNot { it is ClipboardItem.Saf && it.item.docId in deletedDocIds }
+            clipboard = if (rem.isEmpty()) null else c.copy(items = rem)
+        }
+    }
+
+    fun pasteClipboardTo(destDir: File) {
+        val clip = clipboard ?: return
+        if (activeTransfer != null) return
+        if (!destDir.isDirectory) {
+            statusText = "Thư mục đích không hợp lệ"
+            return
+        }
+        val verb = if (clip.mode == ClipboardMode.COPY) "chép" else "dời"
+        activeTransferHandle = FileTransferEngine.runPasteToLocal(
+            context = context,
+            mode = clip.mode,
+            entries = clip.items,
+            destDir = destDir,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = { refreshVisible(silent = true) },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                if (clip.mode == ClipboardMode.CUT && sum.fail == 0 && !sum.cancelled) {
+                    clipboard = null
+                }
+                refreshVisible(silent = true)
+                val sec = String.format(java.util.Locale.US, "%.1fs", sum.elapsedMs / 1000.0)
+                statusText = when {
+                    sum.cancelled -> "Đã hủy (xong ${sum.ok} mục trong $sec)"
+                    sum.fail == 0 && sum.skipped == 0 -> "Đã $verb ${sum.ok} mục -> ${destDir.name} ($sec)"
+                    sum.fail == 0 -> "Đã $verb ${sum.ok} mục (${sum.skipped} đã sẵn ở đích, $sec)"
+                    else -> "Đã $verb ${sum.ok} mục, lỗi ${sum.fail} (${sum.firstErr})"
+                }
+            }
+        )
+    }
+
+    fun pasteClipboardToSaf(dest: SafPasteDest) {
+        val clip = clipboard ?: return
+        if (activeTransfer != null) return
+        val verb = if (clip.mode == ClipboardMode.COPY) "chép" else "dời"
+        activeTransferHandle = FileTransferEngine.runPasteToSaf(
+            context = context,
+            mode = clip.mode,
+            entries = clip.items,
+            dest = dest,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = {
+                dest.reload()
+                refreshVisible(silent = true)
+            },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                if (clip.mode == ClipboardMode.CUT && sum.fail == 0 && !sum.cancelled) {
+                    clipboard = null
+                }
+                val sec = String.format(java.util.Locale.US, "%.1fs", sum.elapsedMs / 1000.0)
+                statusText = when {
+                    sum.cancelled -> "Đã hủy (xong ${sum.ok} mục trong $sec)"
+                    sum.fail == 0 && sum.skipped == 0 -> "Đã $verb ${sum.ok} mục -> ${dest.label} ($sec)"
+                    sum.fail == 0 -> "Đã $verb ${sum.ok} mục (${sum.skipped} đã sẵn ở đích, $sec)"
+                    else -> "Đã $verb ${sum.ok} mục, lỗi ${sum.fail} (${sum.firstErr})"
+                }
+            }
+        )
+    }
+
+    fun deleteLocalFiles(targets: List<File>) {
+        if (targets.isEmpty() || activeTransfer != null) return
+        activeTransferHandle = FileTransferEngine.runDeleteLocal(
+            targets = targets,
+            context = context,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = { refreshVisible(silent = true) },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                clipboard?.let { c ->
+                    val rem = c.items.filter { it !is ClipboardItem.Local || File(it.path).exists() }
+                    clipboard = if (rem.isEmpty()) null else c.copy(items = rem)
+                }
+                val sec = String.format(java.util.Locale.US, "%.1fs", sum.elapsedMs / 1000.0)
+                statusText = when {
+                    sum.cancelled -> "Đã hủy xóa (đã dọn ${sum.processedUnits} mục trong $sec)"
+                    sum.fail == 0 -> "Đã xóa ${sum.ok} mục (${sum.processedUnits} đối tượng, $sec)"
+                    else -> "Đã xóa ${sum.ok} mục, lỗi ${sum.fail} (${sum.firstErr})"
+                }
+            }
+        )
+    }
+
+    fun deleteSelectedBatch() {
+        val targets = selectedPaths.map { File(it) }
+        if (targets.isEmpty()) return
+        selectedPaths = emptySet()
+        rangeAnchors = emptyList()
+        deleteLocalFiles(targets)
+    }
+
+    fun copyOrMoveSingleLocal(src: File, destDir: File, isMove: Boolean) {
+        if (activeTransfer != null) return
+        val cm = if (isMove) ClipboardMode.CUT else ClipboardMode.COPY
+        val verb = if (isMove) "dời" else "chép"
+        activeTransferHandle = FileTransferEngine.runPasteToLocal(
+            context = context,
+            mode = cm,
+            entries = listOf(ClipboardItem.Local(src.path)),
+            destDir = destDir,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = { refreshVisible(silent = true) },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                val sec = String.format(java.util.Locale.US, "%.1fs", sum.elapsedMs / 1000.0)
+                statusText = when {
+                    sum.cancelled -> "Đã hủy $verb ${src.name}"
+                    sum.fail == 0 -> "Đã $verb ${src.name} -> ${destDir.name} ($sec)"
+                    else -> "Lỗi $verb: ${sum.firstErr}"
+                }
+            }
+        )
+    }
+
+    fun pasteClipboardToDeep(dest: DeepPasteDest) {
+        val clip = clipboard ?: return
+        if (clip.items.isEmpty() || activeTransfer != null) return
+        val entries = clip.items
+        val clipMode = clip.mode
+        activeTransferHandle = FileTransferEngine.runPasteToDeep(
+            context = context,
+            mode = clipMode,
+            entries = entries,
+            destDirPath = dest.dirPath,
+            destLabel = dest.label,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = {
+                dest.reload()
+                refreshVisible(silent = true)
+            },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                if (clipMode == ClipboardMode.CUT && sum.fail == 0 && !sum.cancelled) {
+                    clipboard = null
+                }
+                val verb = if (clipMode == ClipboardMode.COPY) "Chép" else "Dời"
+                statusText = when {
+                    sum.cancelled -> "Đã hủy $verb vùng sâu (xong ${sum.ok})"
+                    sum.fail == 0 -> "$verb xong ${sum.ok} mục vào ${dest.label}"
+                    else -> "$verb vùng sâu: ${sum.ok} xong, ${sum.fail} lỗi (${sum.firstErr})"
+                }
+            }
+        )
+    }
+
+    fun deleteDeepItemsWithUi(targets: List<DeepItem>, onAfter: () -> Unit) {
+        if (targets.isEmpty() || activeTransfer != null) return
+        activeTransferHandle = FileTransferEngine.runDeleteDeep(
+            targets = targets,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = {
+                onAfter()
+                refreshVisible(silent = true)
+            },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                if (sum.ok > 0 && !sum.cancelled && sum.fail == 0) {
+                    val delPaths = targets.map { it.path.trimEnd('/') }.toHashSet()
+                    clipboard?.let { c ->
+                        val rem = c.items.filterNot { ci ->
+                            ci is ClipboardItem.Deep && delPaths.any { dp ->
+                                val cp = ci.path.trimEnd('/')
+                                cp == dp || cp.startsWith("$dp/")
+                            }
+                        }
+                        clipboard = if (rem.isEmpty()) null else c.copy(items = rem)
+                    }
+                }
+                statusText = when {
+                    sum.cancelled -> "Đã hủy xóa vùng sâu (xong ${sum.ok})"
+                    sum.fail == 0 -> "Đã xóa ${sum.ok} mục vùng sâu"
+                    else -> "Xóa vùng sâu: ${sum.ok} xong, ${sum.fail} lỗi (${sum.firstErr})"
+                }
+            }
+        )
+    }
+
+    fun deleteSafItemsWithUi(targets: List<SafItem>, onAfter: () -> Unit) {
+        if (targets.isEmpty() || activeTransfer != null) return
+        activeTransferHandle = FileTransferEngine.runDeleteSaf(
+            context = context,
+            targets = targets,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = {
+                onAfter()
+                refreshVisible(silent = true)
+            },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                statusText = when {
+                    sum.cancelled -> "Đã hủy xóa Termux (xong ${sum.ok} mục)"
+                    sum.fail == 0 -> "Đã xóa ${sum.ok} mục trong Termux"
+                    else -> "Đã xóa ${sum.ok} mục, lỗi ${sum.fail} (${sum.firstErr})"
+                }
+            }
+        )
+    }
+
+    fun exportSafItemWithUi(treeUri: android.net.Uri, item: SafItem, destDir: File) {
+        if (activeTransfer != null) return
+        activeTransferHandle = FileTransferEngine.runPasteToLocal(
+            context = context,
+            mode = ClipboardMode.COPY,
+            entries = listOf(ClipboardItem.Saf(treeUri, item)),
+            destDir = destDir,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = { refreshVisible(silent = true) },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                statusText = when {
+                    sum.cancelled -> "Đã hủy chép ${item.name}"
+                    sum.fail == 0 -> "Đã chép ${item.name} -> ${destDir.name}"
+                    else -> "Lỗi chép: ${sum.firstErr}"
+                }
+            }
+        )
+    }
+
+    fun importLocalToSafWithUi(treeUri: android.net.Uri, parentDocId: String, src: File, onAfter: () -> Unit) {
+        if (activeTransfer != null) return
+        val dest = SafPasteDest(treeUri, parentDocId, "Termux ~/", onAfter)
+        activeTransferHandle = FileTransferEngine.runPasteToSaf(
+            context = context,
+            mode = ClipboardMode.COPY,
+            entries = listOf(ClipboardItem.Local(src.path)),
+            dest = dest,
+            onProgress = { activeTransfer = it },
+            onBeforeDismiss = {
+                onAfter()
+                refreshVisible(silent = true)
+            },
+            onDone = { sum ->
+                activeTransfer = null
+                activeTransferHandle = null
+                statusText = when {
+                    sum.cancelled -> "Đã hủy nhập ${src.name}"
+                    sum.fail == 0 -> "Đã nhập ${src.name} vào Termux"
+                    else -> "Lỗi nhập: ${sum.firstErr}"
+                }
+            }
+        )
+    }
+
+
+    val activeTermuxTreeUri = LocalTermuxSaf.current.treeUri
+
+    fun openDocumentSmart(src: DocSource) {
+        if (!src.forceTextEditor && WebRunnerEngine.isHtmlFile(src.displayName)) {
+            when (src) {
+                is DocSource.Local -> {
+                    val parent = src.file.parentFile ?: root
+                    webSession = WebSession.LocalDir(parent, src.file.name, src.file.name)
+                    return
+                }
+                is DocSource.Saf -> {
+                    val docId = runCatching {
+                        android.provider.DocumentsContract.getDocumentId(src.uri)
+                    }.getOrNull()
+                    val parentDocId = docId?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
+                        ?: termuxPasteDest?.docId
+                    webSession = WebSession.SafProject(
+                        treeUri = activeTermuxTreeUri,
+                        entryUri = src.uri,
+                        entryName = src.name,
+                        parentDocId = parentDocId,
+                        title = src.name
+                    )
+                    return
+                }
+                is DocSource.Deep -> {
+                    val parent = File(src.path).parent ?: "/storage/emulated/0/Android/data"
+                    webSession = WebSession.DeepDir(parent, src.name, src.name)
+                    return
+                }
+            }
+        }
+        DocumentEditorActivity.launch(context, src)
+    }
+
+    fun openMedia(target: FileItem, pool: List<FileItem>) {
+        val kind = FileOps.mediaKindOf(target.file) ?: return
+        val sameKind = pool.filter { FileOps.mediaKindOf(it.file) == kind }
+        val list = if (sameKind.isNotEmpty()) sameKind else listOf(target)
+        val idx = list.indexOfFirst { it.path == target.path }.coerceAtLeast(0)
+        mediaSession = MediaViewerSession(kind, list, idx)
+    }
+
+    LaunchedEffect(sortOrder) {
+        singlePane = singlePane.copy(items = FileOps.sortItems(singlePane.items, sortOrder, foldersFirst = true))
+        leftPane = leftPane.copy(items = FileOps.sortItems(leftPane.items, sortOrder, foldersFirst = true))
+        rightPane = rightPane.copy(items = FileOps.sortItems(rightPane.items, sortOrder, foldersFirst = true))
+        categoryItems = FileOps.sortItems(categoryItems, sortOrder, foldersFirst = false)
+        if (hasStoragePerm && (sortOrder == SortOrder.NEWEST || sortOrder == SortOrder.OLDEST)) {
+            if (mode == ViewMode.SINGLE) loadSingle(singlePane.dir, silent = true)
+            if (mode == ViewMode.DUAL) {
+                loadDual(0, leftPane.dir, silent = true)
+                loadDual(1, rightPane.dir, silent = true)
+            }
+        }
+    }
+
+    LaunchedEffect(hasStoragePerm, showHidden, mode) {
+        if (hasStoragePerm) {
+            when (mode) {
+                ViewMode.SINGLE -> loadSingle(singlePane.dir)
+                ViewMode.DUAL -> {
+                    loadDual(0, leftPane.dir)
+                    loadDual(1, rightPane.dir)
+                }
+                ViewMode.CATEGORY -> activeCategory?.let { loadCategory(it, activeMediaZone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
+                else -> Unit
+            }
+        }
+    }
+
+    BackHandler(enabled = selectedPaths.isNotEmpty() || mode != ViewMode.HOME) {
+        if (selectedPaths.isNotEmpty()) {
+            selectedPaths = emptySet()
+            rangeAnchors = emptyList()
+            return@BackHandler
+        }
+        when (mode) {
+            ViewMode.SINGLE -> {
+                val parent = singlePane.dir.parentFile
+                if (parent != null && singlePane.dir.path != root.path && parent.canRead()) {
+                    loadSingle(parent)
+                } else {
+                    mode = ViewMode.HOME
+                }
+            }
+            ViewMode.CATEGORY -> {
+                if (selectedCategoryFolder != null) {
+                    selectedCategoryFolder = null
+                } else {
+                    mode = ViewMode.HOME
+                }
+            }
+            ViewMode.DUAL -> {
+                val cur = if (activeDualSide == 0) leftPane.dir else rightPane.dir
+                val parent = cur.parentFile
+                if (parent != null && cur.path != root.path && parent.canRead()) {
+                    loadDual(activeDualSide, parent)
+                } else {
+                    mode = ViewMode.HOME
+                }
+            }
+            ViewMode.TERMUX -> {
+                val handled = termuxBackHandler?.invoke() ?: false
+                if (!handled) mode = ViewMode.HOME
+            }
+            ViewMode.DEEP -> {
+                val handled = deepBackHandler?.invoke() ?: false
+                if (!handled) mode = ViewMode.HOME
+            }
+            ViewMode.WHITELIST -> {
+                val handled = whitelistBackHandler?.invoke() ?: false
+                if (!handled) mode = ViewMode.HOME
+            }
+            ViewMode.SEARCH -> {
+                val handled = searchBackHandler?.invoke() ?: false
+                if (!handled) mode = if (searchPrevMode == ViewMode.SEARCH) ViewMode.HOME else searchPrevMode
+            }
+            ViewMode.ANALYZER -> {
+                val handled = analyzerBackHandler?.invoke() ?: false
+                if (!handled) mode = ViewMode.HOME
+            }
+            ViewMode.AI_HUB -> {
+                mode = ViewMode.HOME
+            }
+            ViewMode.HOME -> Unit
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalMediaOpener provides { item, pool -> openMedia(item, pool) },
+        LocalSortOrder provides sortOrder,
+        LocalDocOpener provides { src -> openDocumentSmart(src) },
+        LocalArchiveOpener provides { f -> archiveBrowseFile = f },
+        LocalFileSelection provides FileSelectionController(
+            selectedPaths = selectedPaths,
+            onToggle = { toggleSelect(it) }
+        ),
+        LocalClipboardActions provides ClipboardActions(
+            copyOne = { putClipboard(ClipboardMode.COPY, listOf(it.path)) },
+            cutOne = { putClipboard(ClipboardMode.CUT, listOf(it.path)) },
+            selectOne = {
+                selectedPaths = setOf(it.path)
+                rangeAnchors = listOf(it.path)
+            },
+            addWhitelistOne = {
+                addToWhitelist(listOf(WhitelistItem.fromLocalFile(it.file)))
+            }
+        )
+    ) {
+    val transferBackdropBlur by animateDpAsState(
+        targetValue = if (activeTransfer != null) 12.dp else 0.dp,
+        animationSpec = tween(220),
+        label = "transfer_backdrop_blur"
+    )
+    Box(modifier = Modifier.fillMaxSize()) {
+    if (showBatchDeleteConfirm && selectedPaths.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            containerColor = CardDark,
+            titleContentColor = TextMain,
+            textContentColor = Color(0xFFCBD5E1),
+            title = { Text("Xóa ${selectedPaths.size} mục đã chọn?") },
+            text = { Text("Xóa vĩnh viễn ${selectedPaths.size} tệp/thư mục đang chọn? Thao tác này không thể hoàn tác.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBatchDeleteConfirm = false
+                    deleteSelectedBatch()
+                }) { Text("Xóa hết", color = DangerRed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("Hủy", color = TextSub) }
+            }
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (transferBackdropBlur > 0.5.dp) Modifier.blur(transferBackdropBlur) else Modifier)
+            .obsidianBackdrop()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Top Header: Menu 3 gạch bên trái + Tiêu đề + Menu 3 chấm bên phải
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    ModeChip("☰", showNavMenu) { showNavMenu = true }
+                    DropdownMenu(
+                        expanded = showNavMenu,
+                        onDismissRequest = { showNavMenu = false },
+                        modifier = Modifier.background(CardDark)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.HOME) "✓ Trang chủ" else "Trang chủ",
+                                    color = if (mode == ViewMode.HOME) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.HOME
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.SINGLE && singlePane.dir.path == root.path) "✓ Bộ nhớ chính" else "Bộ nhớ chính",
+                                    color = if (mode == ViewMode.SINGLE && singlePane.dir.path == root.path) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.SINGLE
+                                loadSingle(root)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.SINGLE && singlePane.dir.path == dlDir.path) "✓ Tải xuống" else "Tải xuống",
+                                    color = if (mode == ViewMode.SINGLE && singlePane.dir.path == dlDir.path) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.SINGLE
+                                loadSingle(dlDir)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.DUAL) "✓ 2 cửa sổ" else "2 cửa sổ",
+                                    color = if (mode == ViewMode.DUAL) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.DUAL
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.TERMUX) "✓ Termux ~/" else "Termux ~/",
+                                    color = if (mode == ViewMode.TERMUX) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.TERMUX
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.DEEP) "✓ Vùng sâu (data/obb)" else "Vùng sâu (data/obb)",
+                                    color = if (mode == ViewMode.DEEP) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.DEEP
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.SEARCH) "✓ Tìm kiếm xuyên 3 vùng" else "Tìm kiếm xuyên 3 vùng",
+                                    color = if (mode == ViewMode.SEARCH) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                if (mode != ViewMode.SEARCH) {
+                                    searchPrevMode = mode
+                                    searchContextTarget = captureCurrentSearchContext()
+                                }
+                                searchInitialScope = SearchScope.ALL_ZONES
+                                mode = ViewMode.SEARCH
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.WHITELIST) "✓ Rổ trắng (${whitelist.size})" else "Rổ trắng (${whitelist.size})",
+                                    color = if (mode == ViewMode.WHITELIST) Color(0xFF34D399) else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.WHITELIST
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.ANALYZER) "✓ Phân tích dung lượng & Dọn rác" else "Phân tích dung lượng & Dọn rác",
+                                    color = if (mode == ViewMode.ANALYZER) AccentBlue else Color(0xFFFBBF24),
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                selectedPaths = emptySet()
+                                rangeAnchors = emptyList()
+                                mode = ViewMode.ANALYZER
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mode == ViewMode.AI_HUB) "✓ 🧠 Mô hình AI & Khung hình" else "🧠 Mô hình AI & Khung hình",
+                                    color = if (mode == ViewMode.AI_HUB) AccentBlue else Color(0xFFF472B6),
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mode = ViewMode.AI_HUB
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "🎛 Xưởng Đa Phương Tiện",
+                                    color = FmTheme.c.accentGold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                mediaStudioReq = emptyList<File>() to MediaStudioTab.EXTRACT_MP3
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "💾 Sao lưu / Khôi phục DB",
+                                    color = Color(0xFF34D399),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                showDataBackupDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Mở theo mặc định (Cài đặt)",
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                onOpenDefaultAppSettings()
+                            }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (mode != ViewMode.HOME) CardAlt.copy(alpha = 0.65f) else Color.Transparent)
+                        .clickable {
+                            selectedPaths = emptySet()
+                            rangeAnchors = emptyList()
+                            selectedCategoryFolder = null
+                            showNavMenu = false
+                            mode = ViewMode.HOME
+                            onRefreshStorage()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(28.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        drawRoundRect(
+                            color = Color(0xFF1E293B),
+                            topLeft = Offset(w * 0.06f, h * 0.14f),
+                            size = Size(w * 0.44f, h * 0.24f),
+                            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFF1E293B),
+                            topLeft = Offset(w * 0.06f, h * 0.24f),
+                            size = Size(w * 0.88f, h * 0.66f),
+                            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f)
+                        )
+                        drawRoundRect(
+                            color = FmTheme.c.accent,
+                            topLeft = Offset(w * 0.14f, h * 0.38f),
+                            size = Size(w * 0.72f, h * 0.44f),
+                            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = "Local FM",
+                            color = TextMain,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val verCtx = LocalContext.current
+                        val appVersionLabel = remember(verCtx) {
+                            "v" + (runCatching {
+                                verCtx.packageManager.getPackageInfo(verCtx.packageName, 0).versionName
+                            }.getOrNull() ?: "")
+                        }
+                        Text(
+                            text = appVersionLabel,
+                            color = AccentBlue,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ModeChip(
+                    label = "🔍",
+                    selected = (mode == ViewMode.SEARCH)
+                ) {
+                    if (mode == ViewMode.SEARCH) {
+                        mode = if (searchPrevMode == ViewMode.SEARCH) ViewMode.HOME else searchPrevMode
+                    } else {
+                        searchPrevMode = mode
+                        searchContextTarget = captureCurrentSearchContext()
+                        searchInitialScope = SearchScope.ALL_ZONES
+                        mode = ViewMode.SEARCH
+                    }
+                }
+                ModeChip(
+                    label = if (whitelist.isNotEmpty()) "Rổ (${whitelist.size})" else "Rổ",
+                    selected = (mode == ViewMode.WHITELIST || whitelist.isNotEmpty())
+                ) {
+                    mode = ViewMode.WHITELIST
+                }
+                Box {
+                    ModeChip("⋮", showMoreMenu) { showMoreMenu = true }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                        modifier = Modifier.background(CardDark)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "⊞ Kiểu xem: ${currentDisplayMode.shortLabel}",
+                                    color = TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                showDisplayDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                val sortLbl = if (mode == ViewMode.SEARCH && searchUseRelevanceSort) "Độ khớp" else sortOrder.shortLabel
+                                Text(
+                                    "↕ Sắp xếp: $sortLbl",
+                                    color = TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                showSortDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (showHidden) "✓ Hiện tệp ẩn: BẬT" else "Hiện tệp ẩn: TẮT",
+                                    color = if (showHidden) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                showHidden = !showHidden
+                                statusText = if (showHidden) "Đã bật hiện tệp ẩn" else "Đã tắt hiện tệp ẩn"
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "✦ Giao diện: ${FmTheme.mode.shortLabel}",
+                                    color = FmTheme.c.accentGold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                val next = FmTheme.toggle(context)
+                                statusText = "Đã chuyển giao diện: ${next.label}"
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text("↻ Làm mới", color = TextMain, fontSize = 13.sp)
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                refreshVisible()
+                                statusText = "Đã làm mới danh sách"
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Thanh thao tác Chọn nhiều (hiện khi nhấn giữ để tích chọn)
+        if (selectedPaths.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(FmTheme.c.selectionBg)
+                    .border(1.dp, AccentBlue, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Đã chọn ${selectedPaths.size} mục",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (rangeAnchors.size >= 2) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(FmTheme.c.accentCrimson)
+                                    .clickable { selectRangeVisible() }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                            ) {
+                                Text("Đoạn", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        SmallBtn("Hết") { selectAllVisible() }
+                        SmallBtn("✕") {
+                            selectedPaths = emptySet()
+                            rangeAnchors = emptyList()
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallBtn("Chép") { putClipboard(ClipboardMode.COPY, selectedPaths.toList()) }
+                    SmallBtn("Cắt") { putClipboard(ClipboardMode.CUT, selectedPaths.toList()) }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF991B1B))
+                            .clickable { showBatchDeleteConfirm = true }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text("🗑 Xóa", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF0369A1))
+                            .clickable {
+                                val fs = selectedPaths.map { File(it) }.filter { it.exists() }
+                                if (fs.isNotEmpty()) {
+                                    compressTargets = fs
+                                    selectedPaths = emptySet()
+                                    rangeAnchors = emptyList()
+                                }
+                            }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text("📦 Nén", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    val selMedia = selectedPaths.map { File(it) }.filter { MediaStudioEngine.isSupported(it) }
+                    if (selMedia.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(FmTheme.c.accentCrimson)
+                                .clickable {
+                                    val tab = if (selMedia.size >= 2) MediaStudioTab.MERGE else MediaStudioTab.EXTRACT_MP3
+                                    mediaStudioReq = selMedia to tab
+                                    selectedPaths = emptySet()
+                                    rangeAnchors = emptyList()
+                                }
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text("🎛 Xưởng", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF6D28D9))
+                            .clickable {
+                                val ts = selectedPaths.map { p ->
+                                    val f = File(p)
+                                    SearchTarget.LocalPath(p, f.isDirectory, f.name.ifEmpty { "/" })
+                                }
+                                addSearchTargets(ts)
+                                selectedPaths = emptySet()
+                                rangeAnchors = emptyList()
+                            }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text("+ Đích", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF047857))
+                            .clickable {
+                                addToWhitelist(selectedPaths.map { WhitelistItem.fromLocalFile(File(it)) })
+                                selectedPaths = emptySet()
+                                rangeAnchors = emptyList()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("+ Rổ trắng", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                }
+            }
+        }
+
+        // Thanh Khay nhớ tạm (Dán vào thư mục đang mở hoặc Trái/Phải ở chế độ 2 cửa sổ)
+        clipboard?.let { clip ->
+            val verb = if (clip.mode == ClipboardMode.COPY) "Chép" else "Cắt"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(FmTheme.c.surface)
+                    .border(1.dp, Color(0xFF34D399), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val hasSaf = clip.items.any { it is ClipboardItem.Saf }
+                    val hasLocal = clip.items.any { it is ClipboardItem.Local }
+                    val hasDeep = clip.items.any { it is ClipboardItem.Deep }
+                    val srcTag = when {
+                        hasDeep && (hasLocal || hasSaf) -> " (nhiều vùng)"
+                        hasDeep -> " (vùng sâu)"
+                        hasSaf && hasLocal -> " (máy + ~/)"
+                        hasSaf -> " (từ ~/)"
+                        else -> ""
+                    }
+                    Text(
+                        text = "Khay nhớ: $verb ${clip.items.size} mục$srcTag",
+                        color = Color(0xFF34D399),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        when (mode) {
+                            ViewMode.SINGLE -> {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF059669))
+                                        .clickable { pasteClipboardTo(singlePane.dir) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Dán vào đây", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            ViewMode.DUAL -> {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF059669))
+                                        .clickable { pasteClipboardTo(leftPane.dir) }
+                                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Dán Trái", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(FmTheme.c.accentCrimson)
+                                        .clickable { pasteClipboardTo(rightPane.dir) }
+                                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Dán Phải", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            ViewMode.CATEGORY -> {
+                                val selFolder = selectedCategoryFolder
+                                if (selFolder != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFF059669))
+                                            .clickable { pasteClipboardTo(File(selFolder)) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Dán vào TM này", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            ViewMode.TERMUX -> {
+                                val dst = termuxPasteDest
+                                if (dst != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFF059669))
+                                            .clickable { pasteClipboardToSaf(dst) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Dán vào ~/", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            ViewMode.DEEP -> {
+                                val dst = deepPasteDest
+                                if (dst != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFF059669))
+                                            .clickable { pasteClipboardToDeep(dst) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Dán vùng sâu", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+                        SmallBtn("✕") { clipboard = null }
+                    }
+                }
+            }
+        }
+
+        if (!hasStoragePerm) {
+            PermissionBanner(onRequestPermission)
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (mode) {
+                ViewMode.HOME -> HomeDashboard(
+                    storage = storage,
+                    termuxConnected = LocalTermuxSaf.current.treeUri != null,
+                    deepConnected = deepConnected,
+                    whitelistCount = whitelist.size,
+                    onOpenAnalyzer = {
+                        selectedPaths = emptySet()
+                        rangeAnchors = emptyList()
+                        mode = ViewMode.ANALYZER
+                    },
+                    onOpenStorage = {
+                        mode = ViewMode.SINGLE
+                        loadSingle(root)
+                    },
+                    onOpenDownload = {
+                        mode = ViewMode.SINGLE
+                        loadSingle(dlDir)
+                    },
+                    onOpenCategory = { cat, zone ->
+                        selectedCategoryFolder = null
+                        FileOps.invalidateCategoryCache()
+                        mode = ViewMode.CATEGORY
+                        loadCategory(cat, zone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                    },
+                    onPickMediaZone = { mediaZonePicker = it },
+                    onOpenTermux = { mode = ViewMode.TERMUX },
+                    onOpenDeep = { mode = ViewMode.DEEP },
+                    onOpenDual = { mode = ViewMode.DUAL },
+                    onOpenWhitelist = { mode = ViewMode.WHITELIST },
+                    onOpenAiHub = { mode = ViewMode.AI_HUB },
+                    onOpenArchives = {
+                        searchPrevMode = ViewMode.HOME
+                        searchContextTarget = captureCurrentSearchContext()
+                        searchInitialScope = SearchScope.ALL_ZONES
+                        mode = ViewMode.SEARCH
+                        statusText = "Gõ .zip / .7z / .tar để lọc nhanh gói nén"
+                    }
+                )
+
+                ViewMode.SINGLE -> SinglePaneView(
+                    pane = singlePane,
+                    rootPath = root.path,
+                    displayMode = listDisplayMode,
+                    showHidden = showHidden,
+                    metaVersion = metaVersion,
+                    onPinchZoom = { applyPinchZoom(it) },
+                    onNavigate = { loadSingle(it) },
+                    onRefresh = { loadSingle(singlePane.dir) },
+                    onNewFolder = { createFolderParent = singlePane.dir },
+                    onOpenDualHere = {
+                        leftPane = leftPane.copy(dir = singlePane.dir)
+                        mode = ViewMode.DUAL
+                    },
+                    onOpenMedia = { item -> openMedia(item, singlePane.items) },
+                    onItemAction = { item ->
+                        actionItem = item
+                        actionSourceSide = null
+                    }
+                )
+
+                ViewMode.CATEGORY -> CategoryAlbumView(
+                    category = activeCategory ?: MediaCategory.IMAGES,
+                    items = categoryItems,
+                    loading = categoryLoading,
+                    rootPath = root.path,
+                    selectedFolder = selectedCategoryFolder,
+                    displayMode = currentDisplayMode,
+                    showHidden = showHidden,
+                    metaVersion = metaVersion,
+                    onSelectFolder = { selectedCategoryFolder = it },
+                    onClearFolder = { selectedCategoryFolder = null },
+                    onBackHome = {
+                        selectedCategoryFolder = null
+                        mode = ViewMode.HOME
+                    },
+                    onRefresh = {
+                        FileOps.invalidateCategoryCache()
+                        activeCategory?.let { loadCategory(it, activeMediaZone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
+                    },
+                    onPinchZoom = { applyPinchZoom(it) },
+                    onItemOpen = { item, folderPool ->
+                        when {
+                            item.zone == MediaZone.TERMUX && item.uri != null -> openZoneMedia(item)
+                            item.zone == MediaZone.DEEP && item.uri != null -> openZoneMedia(item)
+                            FileOps.mediaKindOf(item.file) != null -> openMedia(item, folderPool)
+                            ArchiveEngine.isArchiveFile(item.name) -> archiveBrowseFile = item.file
+                            DocumentStudio.isDocument(item.name) -> openDocumentSmart(DocSource.Local(item.file))
+                            else -> {
+                                actionItem = item
+                                actionSourceSide = null
+                            }
+                        }
+                    },
+                    onItemAction = { item ->
+                        actionItem = item
+                        actionSourceSide = null
+                    }
+                )
+
+                ViewMode.TERMUX -> TermuxSafBrowser(
+                    onOpenDual = { mode = ViewMode.DUAL },
+                    rootLocalDir = root,
+                    downloadDir = dlDir,
+                    currentLocalDir = singlePane.dir,
+                    showHidden = showHidden,
+                    sortOrder = sortOrder,
+                    displayMode = listDisplayMode,
+                    metaVersion = metaVersion,
+                    onPinchZoom = { applyPinchZoom(it) },
+                    onBackHome = { mode = ViewMode.HOME },
+                    onRegisterBack = { termuxBackHandler = it },
+                    onStatus = { statusText = it },
+                    onOpenMediaSession = { mediaSession = it },
+                    onPutClipboard = { cm, list -> putClipboardItems(cm, list) },
+                    onDestChanged = { termuxPasteDest = it },
+                    onSafDeleted = { pruneSafClipboard(it) },
+                    onDeleteSafBatch = { targets, after -> deleteSafItemsWithUi(targets, after) },
+                    onExportSafItem = { u, sItem, dDir -> exportSafItemWithUi(u, sItem, dDir) },
+                    onImportLocalItem = { u, pId, f, after -> importLocalToSafWithUi(u, pId, f, after) },
+                    onOpenDocument = { openDocumentSmart(it) },
+                    onAddWhitelist = { addToWhitelist(it) },
+                    onAddSearchTargets = { addSearchTargets(it) }
+                )
+
+                ViewMode.DEEP -> DeepStorageBrowser(
+                    onOpenDual = { mode = ViewMode.DUAL },
+                    showHidden = showHidden,
+                    sortOrder = sortOrder,
+                    displayMode = listDisplayMode,
+                    reloadTrigger = deepReloadTrigger,
+                    metaVersion = metaVersion,
+                    onPinchZoom = { applyPinchZoom(it) },
+                    onBackHome = { mode = ViewMode.HOME },
+                    onRegisterBack = { deepBackHandler = it },
+                    onStatus = { statusText = it },
+                    onPutClipboard = { cm, list -> putClipboardItems(cm, list) },
+                    onDestChanged = { deepPasteDest = it },
+                    onDeleteDeepBatch = { targets, after -> deleteDeepItemsWithUi(targets, after) },
+                    onOpenMediaSession = { mediaSession = it },
+                    onOpenDocument = { openDocumentSmart(it) },
+                    onAddWhitelist = { addToWhitelist(it) },
+                    onAddSearchTargets = { addSearchTargets(it) }
+                )
+
+                ViewMode.WHITELIST -> WhitelistScreen(
+                    items = whitelist,
+                    excludedKeys = whitelistExcludedKeys,
+                    rootLocalDir = root,
+                    inboxDir = whitelistInboxDir,
+                    currentLocalDir = singlePane.dir,
+                    displayMode = listDisplayMode,
+                    sortOrder = sortOrder,
+                    showHidden = showHidden,
+                    metaVersion = metaVersion,
+                    onChangeInboxDir = { whitelistInboxDir = it },
+                    onOpenInboxDir = { target ->
+                        if (!target.exists()) target.mkdirs()
+                        mode = ViewMode.SINGLE
+                        loadSingle(target)
+                    },
+                    onPinchZoom = { applyPinchZoom(it) },
+                    onRemove = { key ->
+                        whitelist = whitelist.filterNot { it.key == key }
+                        if (whitelist.isEmpty()) whitelistExcludedKeys = emptySet()
+                        statusText = "Đã gỡ 1 mục khỏi Rổ trắng (còn ${whitelist.size})"
+                    },
+                    onExcludeKeys = { keys ->
+                        whitelistExcludedKeys = whitelistExcludedKeys + keys
+                    },
+                    onClearExcluded = {
+                        whitelistExcludedKeys = emptySet()
+                    },
+                    onClearAll = {
+                        whitelist = emptyList()
+                        whitelistExcludedKeys = emptySet()
+                        statusText = "Đã xóa sạch Rổ trắng"
+                    },
+                    onBackHome = { mode = ViewMode.HOME },
+                    onRegisterBack = { whitelistBackHandler = it },
+                    onStatus = { statusText = it },
+                    onSearchWhitelist = {
+                        val ts = whitelist.map { w ->
+                            when (w) {
+                                is WhitelistItem.Local -> SearchTarget.LocalPath(w.path, w.isDir, w.name)
+                                is WhitelistItem.Saf -> SearchTarget.SafPath(w.treeUri, w.item.docId, w.isDir, w.name)
+                                is WhitelistItem.Deep -> SearchTarget.DeepPath(w.path, w.isDir, w.name)
+                            }
+                        }
+                        if (ts.isNotEmpty()) {
+                            searchTargets = ts
+                            searchPrevMode = ViewMode.WHITELIST
+                            searchInitialScope = SearchScope.TARGETS
+                            mode = ViewMode.SEARCH
+                            statusText = "Đang tìm trong ${ts.size} mục từ Rổ trắng"
+                        }
+                    }
+                )
+
+                ViewMode.SEARCH -> SearchScreen(
+                    initialScope = searchInitialScope,
+                    rootLocalDir = root,
+                    localStartDir = singlePane.dir,
+                    termuxTreeUri = LocalTermuxSaf.current.treeUri,
+                    termuxStartDocId = termuxPasteDest?.docId,
+                    deepStartDir = deepPasteDest?.dirPath ?: "/storage/emulated/0/Android/data",
+                    showHidden = showHidden,
+                    displayMode = searchDisplayMode,
+                    sortOrder = sortOrder,
+                    useRelevanceSort = searchUseRelevanceSort,
+                    externalReloadTick = searchReloadTick,
+                    searchTargets = searchTargets,
+                    currentContextTarget = searchContextTarget,
+                    whitelistTargets = whitelist.map { w ->
+                        when (w) {
+                            is WhitelistItem.Local -> SearchTarget.LocalPath(w.path, w.isDir, w.name)
+                            is WhitelistItem.Saf -> SearchTarget.SafPath(w.treeUri, w.item.docId, w.isDir, w.name)
+                            is WhitelistItem.Deep -> SearchTarget.DeepPath(w.path, w.isDir, w.name)
+                        }
+                    },
+                    onPinchZoom = { applyPinchZoom(it) },
+                    onAddSearchTargets = { addSearchTargets(it) },
+                    onRemoveSearchTarget = { key -> searchTargets = searchTargets.filterNot { it.key == key } },
+                    onClearSearchTargets = {
+                        searchTargets = emptyList()
+                        statusText = "Đã xóa sạch 🎯 Đích tìm"
+                    },
+                    onBack = {
+                        mode = if (searchPrevMode == ViewMode.SEARCH) ViewMode.HOME else searchPrevMode
+                    },
+                    onRegisterBack = { searchBackHandler = it },
+                    onOpenLocalDir = { dir ->
+                        mode = ViewMode.SINGLE
+                        loadSingle(dir)
+                    },
+                    onOpenLocalFile = { item, pool ->
+                        when {
+                            FileOps.mediaKindOf(item.file) != null -> openMedia(item, pool)
+                            ArchiveEngine.isArchiveFile(item.name) -> archiveBrowseFile = item.file
+                            DocumentStudio.isDocument(item.name) -> openDocumentSmart(DocSource.Local(item.file))
+                            else -> {
+                                actionItem = item
+                                actionSourceSide = null
+                            }
+                        }
+                    },
+                    onOpenMediaSession = { mediaSession = it },
+                    onOpenDocument = { openDocumentSmart(it) },
+                    onAddWhitelist = { addToWhitelist(it) },
+                    onPutClipboard = { cm, list -> putClipboardItems(cm, list) },
+                    onDeleteLocalPaths = { paths, after ->
+                        val targets = paths.map { File(it) }
+                        if (targets.isNotEmpty() && activeTransfer == null) {
+                            activeTransferHandle = FileTransferEngine.runDeleteLocal(
+                                targets = targets,
+                                context = context,
+                                onProgress = { activeTransfer = it },
+                                onBeforeDismiss = {
+                                    after()
+                                    refreshVisible(silent = true)
+                                },
+                                onDone = { sum ->
+                                    activeTransfer = null
+                                    activeTransferHandle = null
+                                    statusText = when {
+                                        sum.cancelled -> "Đã hủy xóa (xong ${sum.ok} mục)"
+                                        sum.fail == 0 -> "Đã xóa ${sum.ok} mục"
+                                        else -> "Xóa xong ${sum.ok}, lỗi ${sum.fail} (${sum.firstErr})"
+                                    }
+                                    onRefreshStorage()
+                                }
+                            )
+                        }
+                    },
+                    onDeleteSafItems = { targets, after -> deleteSafItemsWithUi(targets, after) },
+                    onDeleteDeepItems = { targets, after -> deleteDeepItemsWithUi(targets, after) },
+                    onOpenAiHub = { mode = ViewMode.AI_HUB },
+                    onStatus = { statusText = it }
+                )
+
+                ViewMode.AI_HUB -> AiModelHubScreen(
+                    onBack = { mode = ViewMode.HOME },
+                    onOpenModelsFolder = { dir ->
+                        mode = ViewMode.SINGLE
+                        loadSingle(dir)
+                    },
+                    onStatus = { statusText = it }
+                )
+
+                ViewMode.ANALYZER -> StorageAnalyzerScreen(
+                    rootDir = root,
+                    termuxTreeUri = LocalTermuxSaf.current.treeUri,
+                    deepConnected = deepConnected,
+                    onBackHome = { mode = ViewMode.HOME },
+                    onRegisterBack = { analyzerBackHandler = it },
+                    onOpenLocalDir = { dir ->
+                        mode = ViewMode.SINGLE
+                        loadSingle(dir)
+                    },
+                    onOpenLocalFile = { item, pool ->
+                        when {
+                            FileOps.mediaKindOf(item.file) != null -> openMedia(item, pool)
+                            ArchiveEngine.isArchiveFile(item.name) -> archiveBrowseFile = item.file
+                            DocumentStudio.isDocument(item.name) -> openDocumentSmart(DocSource.Local(item.file))
+                            else -> {
+                                actionItem = item
+                                actionSourceSide = null
+                            }
+                        }
+                    },
+                    onDeleteLocalPaths = { paths, after ->
+                        val targets = paths.map { File(it) }
+                        if (targets.isNotEmpty() && activeTransfer == null) {
+                            activeTransferHandle = FileTransferEngine.runDeleteLocal(
+                                targets = targets,
+                                context = context,
+                                onProgress = { activeTransfer = it },
+                                onBeforeDismiss = {
+                                    after()
+                                    refreshVisible(silent = true)
+                                },
+                                onDone = { sum ->
+                                    activeTransfer = null
+                                    activeTransferHandle = null
+                                    statusText = when {
+                                        sum.cancelled -> "Đã hủy xóa (xong ${sum.ok} mục)"
+                                        sum.fail == 0 -> "Đã xóa ${sum.ok} mục"
+                                        else -> "Xóa xong ${sum.ok}, lỗi ${sum.fail} (${sum.firstErr})"
+                                    }
+                                    onRefreshStorage()
+                                }
+                            )
+                        }
+                    },
+                    onDeleteDeepPaths = { paths, after ->
+                        val targets = paths.map { p -> DeepItem(p, p.substringAfterLast('/'), true, 0L, 0L, true, true) }
+                        deleteDeepItemsWithUi(targets, after)
+                    },
+                    onRefreshStorage = onRefreshStorage,
+                    onStatus = { statusText = it }
+                )
+
+                ViewMode.DUAL -> Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DualPaneColumn(
+                        title = "TRÁI",
+                        pane = leftPane,
+                        isActive = activeDualSide == 0,
+                        rootPath = root.path,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onActivate = { activeDualSide = 0 },
+                        onNavigate = {
+                            activeDualSide = 0
+                            loadDual(0, it)
+                        },
+                        onRefresh = { loadDual(0, leftPane.dir) },
+                        onNewFolder = {
+                            activeDualSide = 0
+                            createFolderParent = leftPane.dir
+                        },
+                        onItemAction = { item ->
+                            activeDualSide = 0
+                            actionItem = item
+                            actionSourceSide = 0
+                        }
+                    )
+                    DualPaneColumn(
+                        title = "PHẢI",
+                        pane = rightPane,
+                        isActive = activeDualSide == 1,
+                        rootPath = root.path,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onActivate = { activeDualSide = 1 },
+                        onNavigate = {
+                            activeDualSide = 1
+                            loadDual(1, it)
+                        },
+                        onRefresh = { loadDual(1, rightPane.dir) },
+                        onNewFolder = {
+                            activeDualSide = 1
+                            createFolderParent = rightPane.dir
+                        },
+                        onItemAction = { item ->
+                            activeDualSide = 1
+                            actionItem = item
+                            actionSourceSide = 1
+                        }
+                    )
+                }
+            }
+        }
+
+        // Bottom Status Bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(CardDark)
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = statusText,
+                color = Color(0xFFCBD5E1),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    // Lop xem ruot goi nen & hop thoai Nen / Giai nen / Tien do
+    archiveBrowseFile?.let { arcFile ->
+        ArchiveBrowserOverlay(
+            archiveFile = arcFile,
+            onClose = { archiveBrowseFile = null },
+            onRequestExtract = { f, sel -> extractTarget = f to sel }
+        )
+    }
+
+    val studioReq = mediaStudioReq
+    if (studioReq != null) {
+        MediaStudioDialog(
+            inputFiles = studioReq.first,
+            initialTab = studioReq.second,
+            onDismiss = { mediaStudioReq = null },
+            onDone = { outFile, msg ->
+                mediaStudioReq = null
+                statusText = "$msg → ${outFile.name}"
+                refreshVisible()
+            }
+        )
+    }
+
+    compressTargets?.let { targets ->
+        val destDir = when (mode) {
+            ViewMode.SINGLE -> singlePane.dir
+            ViewMode.DUAL -> if (activeDualSide == 0) leftPane.dir else rightPane.dir
+            else -> targets.firstOrNull()?.parentFile ?: root
+        }
+        CompressDialog(
+            sources = targets,
+            defaultDestDir = destDir,
+            onDismiss = { compressTargets = null },
+            onStart = { outFile, fmt, lv, pwd ->
+                compressTargets = null
+                archiveHandle = ArchiveEngine.runCompressAsync(
+                    sources = targets,
+                    outputFile = outFile,
+                    format = fmt,
+                    level = lv,
+                    password = pwd,
+                    onProgress = { archiveProgress = it },
+                    onDone = { res ->
+                        archiveProgress = null
+                        archiveHandle = null
+                        statusText = res.message
+                        refreshVisible(silent = true)
+                        onRefreshStorage()
+                    }
+                )
+            }
+        )
+    }
+
+    extractTarget?.let { (arcFile, selEntries) ->
+        ExtractDialog(
+            archiveFile = arcFile,
+            selectedEntries = selEntries,
+            onDismiss = { extractTarget = null },
+            onStart = { destDir, pwd, conflictMode ->
+                extractTarget = null
+                archiveHandle = ArchiveEngine.runExtractAsync(
+                    archiveFile = arcFile,
+                    destDir = destDir,
+                    password = pwd,
+                    conflictMode = conflictMode,
+                    selectedEntries = selEntries,
+                    onProgress = { archiveProgress = it },
+                    onDone = { res ->
+                        archiveProgress = null
+                        archiveHandle = null
+                        statusText = res.message
+                        refreshVisible(silent = true)
+                        onRefreshStorage()
+                    }
+                )
+            }
+        )
+    }
+
+    archiveProgress?.let { prog ->
+        ArchiveProgressDialog(
+            progress = prog,
+            onCancel = { archiveHandle?.cancel() }
+        )
+    }
+
+    // Dialog: Action menu
+    actionItem?.let { item ->
+        val otherDir = when (actionSourceSide) {
+            0 -> rightPane.dir
+            1 -> leftPane.dir
+            else -> null
+        }
+        val canRunWebApp = (!item.isDir && (WebRunnerEngine.isHtmlFile(item.name) || WebRunnerEngine.isZipFile(item.name))) ||
+            (item.isDir && WebRunnerEngine.hasIndexHtml(item.file))
+        val runWebLabel = when {
+            item.isDir -> "▶ Chạy WebApp (index.html)"
+            WebRunnerEngine.isZipFile(item.name) -> "▶ Chạy gói WebGame (.zip)"
+            else -> "▶ Chạy Web / 3D (WebRunner)"
+        }
+        ItemActionDialog(
+            item = item,
+            canOpenMedia = (FileOps.mediaKindOf(item.file) != null),
+            canRunWeb = canRunWebApp,
+            runWebLabel = runWebLabel,
+            otherPaneDir = otherDir,
+            showJumpParent = (mode == ViewMode.CATEGORY),
+            onDismiss = { actionItem = null },
+            onRunWeb = {
+                actionItem = null
+                webSession = when {
+                    item.isDir -> WebSession.LocalDir(item.file, WebRunnerEngine.indexHtmlName(item.file), item.name)
+                    WebRunnerEngine.isZipFile(item.name) -> WebSession.ZipArchive(item.file, item.name)
+                    else -> WebSession.LocalDir(item.file.parentFile ?: root, item.name, item.name)
+                }
+            },
+            onOpenDoc = {
+                actionItem = null
+                val isHtml = WebRunnerEngine.isHtmlFile(item.name)
+                val isDoc = DocumentStudio.isDocument(item.name)
+                docSession = DocSource.Local(item.file, forceTextEditor = (!isDoc || isHtml))
+            },
+            onBrowseArchive = {
+                actionItem = null
+                archiveBrowseFile = item.file
+            },
+            onExtractArchive = {
+                actionItem = null
+                extractTarget = item.file to null
+            },
+            onCompressItem = {
+                actionItem = null
+                compressTargets = listOf(item.file)
+            },
+            onOpenMediaStudio = { tab ->
+                actionItem = null
+                mediaStudioReq = listOf(item.file) to tab
+            },
+            onOpenWithOther = {
+                actionItem = null
+                openWithOtherApp(item.file)
+            },
+            onOpenMedia = {
+                actionItem = null
+                val pool = when (mode) {
+                    ViewMode.CATEGORY -> {
+                        val sel = selectedCategoryFolder
+                        if (sel != null) categoryItems.filter { (it.file.parent ?: "/") == sel } else categoryItems
+                    }
+                    ViewMode.SINGLE -> singlePane.items
+                    ViewMode.DUAL -> if (actionSourceSide == 1) rightPane.items else leftPane.items
+                    ViewMode.HOME, ViewMode.TERMUX, ViewMode.DEEP, ViewMode.WHITELIST, ViewMode.SEARCH, ViewMode.ANALYZER, ViewMode.AI_HUB -> listOf(item)
+                }
+                openMedia(item, pool)
+            },
+            onCopyOther = { dest ->
+                actionItem = null
+                copyOrMoveSingleLocal(item.file, dest, isMove = false)
+            },
+            onMoveOther = { dest ->
+                actionItem = null
+                copyOrMoveSingleLocal(item.file, dest, isMove = true)
+            },
+            onOpenInDual = {
+                actionItem = null
+                val parent = item.file.parentFile ?: root
+                leftPane = leftPane.copy(dir = parent)
+                mode = ViewMode.DUAL
+            },
+            onJumpParent = {
+                actionItem = null
+                val parent = item.file.parentFile ?: root
+                mode = ViewMode.SINGLE
+                loadSingle(parent)
+            },
+            onRename = {
+                actionItem = null
+                renameTarget = item
+            },
+            onDelete = {
+                actionItem = null
+                deleteTarget = item
+            },
+            onDetails = {
+                actionItem = null
+                detailTarget = item
+            }
+        )
+    }
+
+    // Dialog: Media zone catalog picker
+    mediaZonePicker?.let { zone ->
+        AlertDialog(
+            onDismissRequest = { mediaZonePicker = null },
+            containerColor = CardDark,
+            titleContentColor = TextMain,
+            textContentColor = Color(0xFFCBD5E1),
+            title = { Text("Chọn catalog ${zone.label}") },
+            text = {
+                Column {
+                    listOf(
+                        MediaCategory.IMAGES to "Ảnh",
+                        MediaCategory.VIDEOS to "Video",
+                        MediaCategory.AUDIO to "Âm thanh",
+                        MediaCategory.DOCS to "Tài liệu",
+                        MediaCategory.APKS to "APK"
+                    ).forEach { (cat, label) ->
+                        TextButton(onClick = {
+                            mediaZonePicker = null
+                            selectedCategoryFolder = null
+                            FileOps.invalidateCategoryCache()
+                            mode = ViewMode.CATEGORY
+                            loadCategory(cat, zone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                        }) { Text(label, color = TextMain) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { mediaZonePicker = null }) { Text("Đóng", color = TextSub) }
+            }
+        )
+    }
+
+    // Dialog: Rename
+    renameTarget?.let { item ->
+        InputNameDialog(
+            title = "Đổi tên",
+            initial = item.name,
+            confirmLabel = "Lưu",
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                renameTarget = null
+                BgRunner.run({ FileOps.renameItem(item.file, newName) }) { res ->
+                    statusText = res.fold(
+                        onSuccess = {
+                            FileOps.scanMediaPaths(context, listOf(item.file.path, it.path))
+                            "Đã đổi tên -> ${it.name}"
+                        },
+                        onFailure = { "Lỗi đổi tên: ${it.message}" }
+                    )
+                    refreshVisible()
+                }
+            }
+        )
+    }
+
+    // Dialog: Create folder
+    createFolderParent?.let { parent ->
+        InputNameDialog(
+            title = "Tạo thư mục mới",
+            initial = "",
+            confirmLabel = "Tạo",
+            onDismiss = { createFolderParent = null },
+            onConfirm = { folderName ->
+                createFolderParent = null
+                BgRunner.run({ FileOps.createFolder(parent, folderName) }) { res ->
+                    statusText = res.fold(
+                        onSuccess = { "Đã tạo thư mục: ${it.name}" },
+                        onFailure = { "Lỗi tạo thư mục: ${it.message}" }
+                    )
+                    refreshVisible()
+                }
+            }
+        )
+    }
+
+    // Dialog: Delete confirm
+    deleteTarget?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = CardDark,
+            titleContentColor = TextMain,
+            textContentColor = Color(0xFFCBD5E1),
+            title = { Text("Xác nhận xóa") },
+            text = {
+                Text(
+                    "Xóa vĩnh viễn ${if (item.isDir) "thư mục" else "tệp"}:\n${item.name}\n\nĐường dẫn: ${item.path}",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTarget = null
+                    deleteLocalFiles(listOf(item.file))
+                }) {
+                    Text("Xóa hẳn", color = DangerRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Hủy", color = TextSub)
+                }
+            }
+        )
+    }
+
+    // Dialog: Details + SHA-256
+    detailTarget?.let { item ->
+        ItemDetailDialog(
+            item = item,
+            onDismiss = { detailTarget = null }
+        )
+    }
+
+    // Dialog: Display Mode
+    if (showDisplayDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisplayDialog = false },
+            containerColor = CardDark,
+            titleContentColor = TextMain,
+            textContentColor = TextMain,
+            title = { Text("Chọn kiểu hiển thị") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DisplayMode.entries.forEach { opt ->
+                        val active = (opt == currentDisplayMode)
+                        ActionRowBtn(
+                            label = if (active) "✓ ${opt.label}" else opt.label,
+                            textColor = if (active) AccentBlue else TextMain
+                        ) {
+                            updateDisplayMode(opt)
+                            showDisplayDialog = false
+                        }
+                    }
+                    Text(
+                        text = "Mẹo: Ở chế độ lưới, banh/chụm 2 ngón tay để phóng to hoặc thu nhỏ ô.",
+                        color = TextSub,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDisplayDialog = false }) { Text("Đóng", color = TextSub) }
+            }
+        )
+    }
+
+    // Dialog: Sort Order
+    if (showSortDialog) {
+        AlertDialog(
+            onDismissRequest = { showSortDialog = false },
+            containerColor = CardDark,
+            titleContentColor = TextMain,
+            textContentColor = TextMain,
+            title = { Text("Sắp xếp theo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (mode == ViewMode.SEARCH) {
+                        ActionRowBtn(
+                            label = if (searchUseRelevanceSort) "✓ 🎯 Độ khớp chuẩn (mặc định)" else "🎯 Độ khớp chuẩn (mặc định)",
+                            textColor = if (searchUseRelevanceSort) AccentBlue else TextMain
+                        ) {
+                            searchUseRelevanceSort = true
+                            showSortDialog = false
+                            statusText = "Đã sắp xếp kết quả theo Độ khớp chuẩn"
+                        }
+                    }
+                    SortOrder.entries.forEach { opt ->
+                        val active = (opt == sortOrder) && !(mode == ViewMode.SEARCH && searchUseRelevanceSort)
+                        ActionRowBtn(
+                            label = if (active) "✓ ${opt.label}" else opt.label,
+                            textColor = if (active) AccentBlue else TextMain
+                        ) {
+                            sortOrder = opt
+                            if (mode == ViewMode.SEARCH) searchUseRelevanceSort = false
+                            showSortDialog = false
+                            statusText = "Đã sắp xếp: ${opt.label}"
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSortDialog = false }) { Text("Đóng", color = TextSub) }
+            }
+        )
+    }
+
+    // Full-screen Transfer Progress Overlay (lam mo nen phia sau + lo xo + chot 100%)
+    TransferProgressOverlay(
+        progress = activeTransfer,
+        onCancel = { activeTransferHandle?.cancel() }
+    )
+
+    // Full-screen Media Viewer Overlay
+    mediaSession?.let { sess ->
+        MediaViewerOverlay(
+            session = sess,
+            onClose = { mediaSession = null }
+        )
+    }
+
+    // Full-screen Web / WebGame / Three.js Runner Overlay (https://localfm.app/ sandbox)
+    webSession?.let { sess ->
+        WebRunnerOverlay(
+            session = sess,
+            reloadToken = webReloadToken,
+            onEditCode = { src -> docSession = src },
+            onStatus = { statusText = it },
+            onClose = { webSession = null }
+        )
+    }
+
+    // Full-screen Document Studio Overlay (PDF / DOCX / XLSX / CSV / PPTX / Code & Text Editor)
+    docSession?.let { src ->
+        DocumentStudioOverlay(
+            source = src,
+            onStatus = { statusText = it },
+            onSaved = {
+                if (webSession != null) webReloadToken++
+                when (mode) {
+                    ViewMode.SINGLE -> loadSingle(singlePane.dir, silent = true)
+                    ViewMode.DUAL -> { loadDual(0, leftPane.dir, silent = true); loadDual(1, rightPane.dir, silent = true) }
+                    ViewMode.DEEP -> deepReloadTrigger++
+                    else -> Unit
+                }
+            },
+            onClose = { docSession = null }
+        )
+    }
+    if (showDataBackupDialog) {
+        LocalDataBackupDialog(
+            backupDir = File(root, "Download/LocalFM-Backup"),
+            onDismiss = { showDataBackupDialog = false }
+        )
+    }
+    }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileListRow(
+    item: FileItem,
+    compact: Boolean,
+    allItems: List<FileItem>,
+    mediaOpener: (FileItem, List<FileItem>) -> Unit,
+    onOpenDir: (File) -> Unit,
+    onItemAction: (FileItem) -> Unit,
+    isTopRecent: Boolean = false,
+    isTop1Recent: Boolean = false
+) {
+    val selection = LocalFileSelection.current
+    val docOpener = LocalDocOpener.current
+    val archiveOpener = LocalArchiveOpener.current
+    val selecting = selection.selectedPaths.isNotEmpty()
+    val isSelected = item.path in selection.selectedPaths
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (isSelected) FmTheme.c.selectionBg else FmTheme.c.surfaceElevated)
+            .border(
+                width = when { isSelected -> 1.5.dp; isTop1Recent -> 1.6.dp; isTopRecent -> 1.2.dp; else -> 0.dp },
+                color = when { isSelected -> AccentBlue; isTop1Recent -> DangerRed; isTopRecent -> FmTheme.c.accentGold; else -> Color.Transparent },
+                shape = RoundedCornerShape(6.dp)
+            )
+            .combinedClickable(
+                onClick = {
+                    if (selecting) {
+                        selection.onToggle(item)
+                    } else {
+                        when {
+                            item.isDir -> onOpenDir(item.file)
+                            FileOps.mediaKindOf(item.file) != null -> mediaOpener(item, allItems)
+                            ArchiveEngine.isArchiveFile(item.name) -> archiveOpener(item.file)
+                            DocumentStudio.isDocument(item.name) -> docOpener(DocSource.Local(item.file))
+                            else -> onItemAction(item)
+                        }
+                    }
+                },
+                onLongClick = { selection.onToggle(item) }
+            )
+            .padding(horizontal = if (compact) 5.dp else 8.dp, vertical = if (compact) 6.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (compact) {
+            Text(
+                text = if (selecting) {
+                    if (isSelected) "✓" else "○"
+                } else {
+                    if (item.isDir) "D" else "F"
+                },
+                color = if (selecting) {
+                    if (isSelected) AccentBlue else TextSub
+                } else {
+                    if (item.isDir) Color(0xFFFBBF24) else AccentBlue
+                },
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(15.dp)
+            )
+        } else {
+            Box(
+                modifier = Modifier.padding(end = 8.dp).size(34.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                MediaThumbBox(item = item, modifier = Modifier.fillMaxSize(), badgeFontSp = 8)
+                if (selecting) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .size(16.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (isSelected) AccentBlue else Color(0xCC0F172A))
+                            .border(1.dp, if (isSelected) Color.White else TextSub, RoundedCornerShape(3.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Text("✓", color = FmTheme.c.bg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                color = TextMain,
+                fontSize = if (compact) 11.sp else 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = remember(item.size, item.lastModified, item.isDir, item.zone, compact) {
+                if (compact) {
+                    if (item.isDir) "${item.zone.label} • ${FileOps.formatTime(item.lastModified)}"
+                    else "${item.zone.label} • ${FileOps.formatSize(item.size)} • ${FileOps.formatTime(item.lastModified)}"
+                } else {
+                    if (item.isDir) FileOps.formatTime(item.lastModified)
+                    else "${FileOps.formatSize(item.size)} • ${FileOps.formatTime(item.lastModified)}"
+                }
+            }
+            Text(
+                text = subtitle,
+                color = TextSub,
+                fontSize = if (compact) 9.sp else 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = if (compact) 40.dp else 48.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onItemAction(item) }
+                .semantics { contentDescription = "Tùy chọn ${item.name}" },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "⋮",
+                color = TextSub,
+                fontSize = if (compact) 13.sp else 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val isSearch = (label == "🔍")
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .pressSpring(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 40.dp)
+                .emberGlassCard(
+                    cornerRadius = if (isSearch) 18.dp else 11.dp,
+                    glowIntensity = if (selected || isSearch) 0.45f else 0.14f,
+                    selected = selected
+                )
+                .padding(horizontal = if (isSearch) 11.dp else 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) FmTheme.c.accentCore else TextMain,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionBanner(onRequestPermission: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF451A03))
+            .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("Chưa có quyền đọc toàn bộ bộ nhớ", color = Color(0xFFFDE68A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Cấp quyền quản lý tất cả tệp để duyệt và sửa tệp thật.", color = Color(0xFFFEF3C7), fontSize = 11.sp)
+        }
+        Button(
+            onClick = onRequestPermission,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text("Cấp quyền", fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun HomeDashboard(
+    storage: StorageInfo,
+    termuxConnected: Boolean,
+    deepConnected: Boolean,
+    whitelistCount: Int,
+    onOpenAnalyzer: () -> Unit,
+    onOpenStorage: () -> Unit,
+    onOpenDownload: () -> Unit,
+    onOpenCategory: (MediaCategory, MediaZone) -> Unit,
+    onPickMediaZone: (MediaZone) -> Unit,
+    onOpenTermux: () -> Unit,
+    onOpenDeep: () -> Unit,
+    onOpenDual: () -> Unit,
+    onOpenWhitelist: () -> Unit,
+    onOpenAiHub: () -> Unit,
+    onOpenArchives: () -> Unit
+) {
+    val pct = (storage.ratio.coerceIn(0f, 1f) * 100f).toInt()
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        // 1) Khoi Bento bat doi xung: Trai = Vong do dung luong | Phai = 2 cua so MT + Ro trang
+        Row(
+            modifier = Modifier.fillMaxWidth().height(152.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1.08f)
+                    .fillMaxHeight()
+                    .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.48f)
+                    .pressSpring(onClick = onOpenAnalyzer)
+                    .padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                EmberStorageRing(progress = storage.ratio, size = 84.dp, strokeWidth = 7.5.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "Đã dùng $pct%",
+                        color = TextMain,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        "${FileOps.formatGb(storage.usedBytes)} / ${FileOps.formatGb(storage.totalBytes)}",
+                        color = TextSub,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .emberGlassCard(cornerRadius = 16.dp, glowIntensity = 0.28f)
+                        .pressSpring(onClick = onOpenDual)
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("2 Cửa sổ MT", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+                        Text("⇄", color = FmTheme.c.accentGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    Text("Chia dọc Trái | Phải", color = FmTheme.c.accent, fontSize = 10.5.sp, maxLines = 1)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .emberGlassCard(cornerRadius = 16.dp, glowIntensity = if (whitelistCount > 0) 0.36f else 0.18f)
+                        .pressSpring(onClick = onOpenWhitelist)
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Rổ trắng", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+                        Text("✦ $whitelistCount", color = FmTheme.c.accentGold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Text("Két tệp quan trọng", color = TextSub, fontSize = 10.5.sp, maxLines = 1)
+                }
+            }
+        }
+
+        // 2) Khoi luoi 4x2 danh muc trong 1 the kinh Bento thong nhat
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.20f)
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BentoGridCell("Bộ nhớ", "storage", FmTheme.c.accentGold, Modifier.weight(1f), onOpenStorage)
+                BentoGridCell("Tải về", "download", FmTheme.c.accent, Modifier.weight(1f), onOpenDownload)
+                BentoGridCell("Hình ảnh", "images", FmTheme.c.accentGold, Modifier.weight(1f)) { onOpenCategory(MediaCategory.IMAGES, MediaZone.LOCAL) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BentoGridCell("Video", "videos", FmTheme.c.accent, Modifier.weight(1f)) { onOpenCategory(MediaCategory.VIDEOS, MediaZone.LOCAL) }
+                BentoGridCell("Âm thanh", "audio", FmTheme.c.accentGold, Modifier.weight(1f)) { onOpenCategory(MediaCategory.AUDIO, MediaZone.LOCAL) }
+                BentoGridCell("Tài liệu", "docs", FmTheme.c.accent, Modifier.weight(1f)) { onOpenCategory(MediaCategory.DOCS, MediaZone.LOCAL) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BentoGridCell("APK", "apk", FmTheme.c.accentGold, Modifier.weight(1f)) { onOpenCategory(MediaCategory.APKS, MediaZone.LOCAL) }
+                BentoGridCell("Media Termux", "termux", FmTheme.c.green, Modifier.weight(1f)) { onPickMediaZone(MediaZone.TERMUX) }
+                BentoGridCell("Media Sâu", "deep", FmTheme.c.accent, Modifier.weight(1f)) { onPickMediaZone(MediaZone.DEEP) }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f))
+
+        // 3) Thanh be noi dang vien thuoc (Floating Pill Dock): Termux | AI Hub | Vung sau
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .emberGlassCard(cornerRadius = 26.dp, glowIntensity = 0.32f)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BentoDockItem(
+                label = "Termux",
+                glyph = "termux",
+                tint = if (termuxConnected) FmTheme.c.green else FmTheme.c.accentGold,
+                highlighted = false,
+                statusDot = termuxConnected,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenTermux
+            )
+            BentoDockItem(
+                label = "AI Hub",
+                glyph = "ai",
+                tint = FmTheme.c.accentCore,
+                highlighted = true,
+                statusDot = false,
+                modifier = Modifier.weight(1.15f),
+                onClick = onOpenAiHub
+            )
+            BentoDockItem(
+                label = "Vùng sâu",
+                glyph = "deep",
+                tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accent,
+                highlighted = false,
+                statusDot = deepConnected,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenDeep
+            )
+        }
+    }
+}
+
+@Composable
+private fun BentoGridCell(
+    title: String,
+    glyph: String,
+    tint: Color,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .pressSpring(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        EmberCategoryGlyph(kind = glyph, tint = tint, size = 26.dp)
+        Text(
+            text = title,
+            color = TextMain,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun BentoDockItem(
+    label: String,
+    glyph: String,
+    tint: Color,
+    highlighted: Boolean,
+    statusDot: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .then(
+                if (highlighted) {
+                    Modifier.emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.62f, selected = true)
+                } else {
+                    Modifier.clip(RoundedCornerShape(18.dp))
+                }
+            )
+            .pressSpring(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        EmberCategoryGlyph(kind = glyph, tint = tint, size = if (highlighted) 24.dp else 22.dp)
+        Text(
+            text = if (statusDot) "● $label" else label,
+            color = if (highlighted) FmTheme.c.accentCore else if (statusDot) FmTheme.c.green else TextMain,
+            fontSize = 11.sp,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SinglePaneView(
+    pane: PaneState,
+    rootPath: String,
+    displayMode: DisplayMode,
+    showHidden: Boolean,
+    metaVersion: Int,
+    onPinchZoom: (Boolean) -> Unit,
+    onNavigate: (File) -> Unit,
+    onRefresh: () -> Unit,
+    onNewFolder: () -> Unit,
+    onOpenDualHere: () -> Unit,
+    onOpenMedia: (FileItem) -> Unit,
+    onItemAction: (FileItem) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .emberGlassCard(cornerRadius = 14.dp, glowIntensity = 0.16f)
+            .padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SmallBtn("↑") {
+                val p = pane.dir.parentFile
+                if (p != null && pane.dir.path != rootPath && p.canRead()) onNavigate(p)
+            }
+            val paneDirCount = remember(pane.items) { pane.items.count { it.isDir } }
+            val paneFileCount = pane.items.size - paneDirCount
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = shortPath(pane.dir.path, rootPath),
+                    color = AccentBlue,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$paneDirCount TM • $paneFileCount tệp",
+                    color = TextSub,
+                    fontSize = 9.5.sp,
+                    maxLines = 1
+                )
+            }
+            val spCtx = LocalContext.current
+            SmallBtn("+TM", onNewFolder)
+            SmallBtn("⇄", onOpenDualHere)
+            SmallBtn("📋") {
+                val cm = spCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("path", pane.dir.path))
+                android.widget.Toast.makeText(spCtx, "Đã chép đường dẫn: ${pane.dir.path}", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().height(1.dp).background(FmTheme.c.surfaceAlt))
+
+        if (displayMode == DisplayMode.LIST) {
+            FileListBody(
+                pane = pane,
+                compact = false,
+                onOpenDir = onNavigate,
+                onItemAction = onItemAction
+            )
+        } else {
+            FileGridBody(
+                items = pane.items,
+                loading = pane.loading,
+                error = pane.error,
+                displayMode = displayMode,
+                showHidden = showHidden,
+                metaVersion = metaVersion,
+                onPinchZoom = onPinchZoom,
+                onOpenDir = onNavigate,
+                onOpenMedia = onOpenMedia,
+                onItemAction = onItemAction
+            )
+        }
+    }
+}
+
+@Composable
+private fun DualPaneColumn(
+    title: String,
+    pane: PaneState,
+    isActive: Boolean,
+    rootPath: String,
+    modifier: Modifier,
+    onActivate: () -> Unit,
+    onNavigate: (File) -> Unit,
+    onRefresh: () -> Unit,
+    onNewFolder: () -> Unit,
+    onItemAction: (FileItem) -> Unit
+) {
+    Column(
+        modifier = modifier
+            .emberGlassCard(
+                cornerRadius = 14.dp,
+                glowIntensity = if (isActive) 0.42f else 0.10f,
+                selected = isActive,
+                fillColor = CardDark
+            )
+            .clickable(onClick = onActivate)
+            .padding(7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(title, color = if (isActive) AccentBlue else TextSub, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SmallBtn("↑") {
+                    val p = pane.dir.parentFile
+                    if (p != null && pane.dir.path != rootPath && p.canRead()) onNavigate(p)
+                }
+                SmallBtn("+", onNewFolder)
+                SmallBtn("↻", onRefresh)
+            }
+        }
+        Text(
+            text = shortPath(pane.dir.path, rootPath),
+            color = TextMain,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(FmTheme.c.surfaceAlt))
+
+        FileListBody(
+            pane = pane,
+            compact = true,
+            onOpenDir = onNavigate,
+            onItemAction = onItemAction
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileListBody(
+    pane: PaneState,
+    compact: Boolean,
+    onOpenDir: (File) -> Unit,
+    onItemAction: (FileItem) -> Unit
+) {
+    val mediaOpener = LocalMediaOpener.current
+    when {
+        pane.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Đang đọc...", color = TextSub, fontSize = 12.sp)
+        }
+        pane.error != null -> Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+            Text(pane.error, color = DangerRed, fontSize = 12.sp)
+        }
+        pane.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("(Thư mục trống)", color = TextSub, fontSize = 12.sp)
+        }
+        else -> {
+            val dirs = remember(pane.items) { pane.items.filter { it.isDir } }
+            val files = remember(pane.items) { pane.items.filter { !it.isDir } }
+            val curSort = LocalSortOrder.current
+            val topRecentPair = remember(pane.items, curSort) {
+                if (curSort == SortOrder.NEWEST) {
+                    val top5 = ArrayList<FileItem>(6)
+                    for (it in pane.items) {
+                        if (top5.size < 5 || it.lastModified > top5.last().lastModified) {
+                            var pos = top5.size
+                            while (pos > 0 && it.lastModified > top5[pos - 1].lastModified) pos--
+                            top5.add(pos, it)
+                            if (top5.size > 5) top5.removeAt(5)
+                        }
+                    }
+                    top5.mapTo(HashSet(8)) { it.path } to top5.firstOrNull()?.path
+                } else {
+                    emptySet<String>() to null
+                }
+            }
+            val topRecentSet = topRecentPair.first
+            val top1RecentPath = topRecentPair.second
+            var showDirs by remember(pane.dir.path) { mutableStateOf(true) }
+            var showFiles by remember(pane.dir.path) { mutableStateOf(true) }
+            val renderItems = remember(pane.items, compact, dirs, files, showDirs, showFiles) {
+                if (compact) pane.items
+                else buildList {
+                    if (showDirs) addAll(dirs)
+                    if (showFiles) addAll(files)
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (!compact && dirs.isNotEmpty() && files.isNotEmpty()) {
+                    item(key = "hdr_dirs", contentType = "header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(FmTheme.c.bg)
+                                .clickable { showDirs = !showDirs }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${if (showDirs) "▾" else "▸"} Thư mục (${dirs.size})",
+                                color = Color(0xFFFBBF24),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(if (showDirs) "Thu" else "Mở", color = TextSub, fontSize = 10.sp)
+                        }
+                    }
+                    if (showDirs) {
+                        items(dirs, key = { it.path }, contentType = { "dir" }) { item ->
+                            FileListRow(
+                                item, compact, pane.items, mediaOpener, onOpenDir, onItemAction,
+                                isTopRecent = item.path in topRecentSet,
+                                isTop1Recent = item.path == top1RecentPath
+                            )
+                        }
+                    }
+                    item(key = "hdr_files", contentType = "header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(FmTheme.c.bg)
+                                .clickable { showFiles = !showFiles }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${if (showFiles) "▾" else "▸"} Tệp (${files.size})",
+                                color = AccentBlue,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(if (showFiles) "Thu" else "Mở", color = TextSub, fontSize = 10.sp)
+                        }
+                    }
+                    if (showFiles) {
+                        items(files, key = { it.path }, contentType = { "file" }) { item ->
+                            FileListRow(
+                                item, compact, pane.items, mediaOpener, onOpenDir, onItemAction,
+                                isTopRecent = item.path in topRecentSet,
+                                isTop1Recent = item.path == top1RecentPath
+                            )
+                        }
+                    }
+                } else {
+                    items(renderItems, key = { it.path }, contentType = { if (it.isDir) "dir" else "file" }) { item ->
+                        FileListRow(
+                            item, compact, pane.items, mediaOpener, onOpenDir, onItemAction,
+                            isTopRecent = item.path in topRecentSet,
+                            isTop1Recent = item.path == top1RecentPath
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallBtn(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .pressSpring(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .emberGlassCard(cornerRadius = 10.dp, glowIntensity = 0.12f, fillColor = FmTheme.c.surfaceElevated)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ItemActionDialog(
+    item: FileItem,
+    canOpenMedia: Boolean,
+    canRunWeb: Boolean = false,
+    runWebLabel: String = "▶ Chạy Web / 3D (WebRunner)",
+    otherPaneDir: File?,
+    showJumpParent: Boolean,
+    onDismiss: () -> Unit,
+    onRunWeb: () -> Unit = {},
+    onOpenDoc: () -> Unit = {},
+    onBrowseArchive: () -> Unit = {},
+    onExtractArchive: () -> Unit = {},
+    onCompressItem: () -> Unit = {},
+    onOpenMediaStudio: (MediaStudioTab) -> Unit = {},
+    onOpenWithOther: () -> Unit = {},
+    onOpenMedia: () -> Unit,
+    onCopyOther: (File) -> Unit,
+    onMoveOther: (File) -> Unit,
+    onOpenInDual: () -> Unit,
+    onJumpParent: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDetails: () -> Unit
+) {
+    val clipActions = LocalClipboardActions.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardDark,
+        titleContentColor = TextMain,
+        textContentColor = Color(0xFFCBD5E1),
+        title = {
+            Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
+        },
+        text = {
+            ScrollableDialogColumn(maxHeight = 440.dp, spacedBy = 8.dp, thumbColor = AccentBlue) {
+                Text(
+                    if (item.isDir) "Thư mục • ${item.path}" else "${FileOps.formatSize(item.size)} • ${item.path}",
+                    color = TextSub,
+                    fontSize = 11.sp
+                )
+                if (canRunWeb) {
+                    ActionRowBtn(runWebLabel, textColor = Color(0xFF34D399)) { onRunWeb() }
+                }
+                if (canOpenMedia) {
+                    ActionRowBtn("Mở xem (ảnh / video / âm thanh)", textColor = AccentBlue) { onOpenMedia() }
+                }
+                if (!item.isDir) {
+                    val isHtml = WebRunnerEngine.isHtmlFile(item.name)
+                    val isDoc = DocumentStudio.isDocument(item.name)
+                    ActionRowBtn(
+                        when {
+                            isHtml -> "Sửa mã nguồn HTML (Trình soạn thảo)"
+                            isDoc -> "Mở xem / Sửa tài liệu"
+                            else -> "Mở bằng Trình soạn thảo chữ"
+                        },
+                        textColor = Color(0xFF93C5FD)
+                    ) { onOpenDoc() }
+                    ActionRowBtn("Mở bằng ứng dụng khác", textColor = TextMain) { onOpenWithOther() }
+                }
+                if (!item.isDir && ArchiveEngine.isArchiveFile(item.name)) {
+                    ActionRowBtn("📦 Xem ruột gói nén", textColor = AccentBlue) { onBrowseArchive() }
+                    ActionRowBtn("📂 Giải nén...", textColor = Color(0xFF34D399)) { onExtractArchive() }
+                }
+                if (!item.isDir && MediaStudioEngine.isSupported(item.file)) {
+                    ActionRowBtn("🎛 Xưởng Đa Phương Tiện (MP3 / Cắt / FX / Nén)", textColor = FmTheme.c.accentGold) {
+                        val defaultTab = when {
+                            MediaStudioEngine.isImage(item.file) -> MediaStudioTab.COMPRESS
+                            MediaStudioEngine.isAudio(item.file) -> MediaStudioTab.EDIT_FX
+                            else -> MediaStudioTab.EXTRACT_MP3
+                        }
+                        onOpenMediaStudio(defaultTab)
+                    }
+                }
+                ActionRowBtn("📦 Nén thành .zip / .tar.gz", textColor = FmTheme.c.accent) { onCompressItem() }
+                ActionRowBtn("+ Rổ trắng (Whitelist)", textColor = Color(0xFF34D399)) {
+                    onDismiss()
+                    clipActions.addWhitelistOne(item)
+                }
+                ActionRowBtn("Chép (vào khay nhớ tạm)", textColor = Color(0xFF34D399)) {
+                    onDismiss()
+                    clipActions.copyOne(item)
+                }
+                ActionRowBtn("Cắt / Dời (vào khay nhớ tạm)", textColor = Color(0xFFFBBF24)) {
+                    onDismiss()
+                    clipActions.cutOne(item)
+                }
+                ActionRowBtn("Chọn nhiều (bắt đầu tích chọn)") {
+                    onDismiss()
+                    clipActions.selectOne(item)
+                }
+                if (otherPaneDir != null) {
+                    ActionRowBtn("Chép sang bên kia (${otherPaneDir.name})") { onCopyOther(otherPaneDir) }
+                    ActionRowBtn("Dời sang bên kia (${otherPaneDir.name})") { onMoveOther(otherPaneDir) }
+                } else {
+                    if (showJumpParent) {
+                        ActionRowBtn("Mở thư mục chứa") { onJumpParent() }
+                    }
+                    ActionRowBtn("Mở trong 2 cửa sổ để chép/dời") { onOpenInDual() }
+                }
+                ActionRowBtn("Đổi tên") { onRename() }
+                ActionRowBtn("Soi chi tiết & SHA-256") { onDetails() }
+                ActionRowBtn("Xóa", textColor = DangerRed) { onDelete() }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Đóng", color = TextSub) }
+        }
+    )
+}
+
+@Composable
+private fun ActionRowBtn(label: String, textColor: Color = TextMain, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(CardAlt)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(label, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun InputNameDialog(
+    title: String,
+    initial: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var value by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardDark,
+        titleContentColor = TextMain,
+        textContentColor = TextMain,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                label = { Text("Tên") }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value) }) {
+                Text(confirmLabel, color = AccentBlue, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Hủy", color = TextSub) }
+        }
+    )
+}
+
+@Composable
+private fun ItemDetailDialog(item: FileItem, onDismiss: () -> Unit) {
+    val realPath = remember(item.path) {
+        runCatching { item.file.canonicalPath }.getOrElse { item.path }
+    }
+    val perms = remember(item.path) {
+        buildString {
+            append(if (item.file.canRead()) "r" else "-")
+            append(if (item.file.canWrite()) "w" else "-")
+            append(if (item.file.canExecute()) "x" else "-")
+        }
+    }
+    var shaState by remember(item.path) {
+        mutableStateOf(if (item.isDir) "(Thư mục không tính SHA-256)" else "Đang tính SHA-256...")
+    }
+
+    LaunchedEffect(item.path) {
+        if (!item.isDir) {
+            BgRunner.run({ FileOps.computeSha256(item.file) }) { res ->
+                shaState = res.fold(
+                    onSuccess = { it },
+                    onFailure = { "Lỗi: ${it.message}" }
+                )
+            }
+        }
+    }
+
+    val detailFields = buildList {
+        add(DetailCopyField("Tên", item.name))
+        add(DetailCopyField("Đường dẫn thật (Realpath)", realPath, mono = true))
+        add(DetailCopyField("Loại", if (item.isDir) "Thư mục" else "Tệp"))
+        add(DetailCopyField("Quyền hạn", perms, mono = true))
+        add(DetailCopyField("Sửa đổi", FileOps.formatTime(item.lastModified)))
+        if (!item.isDir) {
+            add(DetailCopyField("Dung lượng", "${FileOps.formatSize(item.size)} (${item.size} bytes)"))
+        }
+        add(DetailCopyField("SHA-256", shaState, mono = true))
+    }
+    ItemDetailCopyDialog(
+        title = "Chi tiết & SHA-256",
+        fields = detailFields,
+        containerColor = CardDark,
+        accentColor = AccentBlue,
+        textMainColor = TextMain,
+        textSubColor = TextSub,
+        onDismiss = onDismiss
+    )
+}
+
+private fun shortPath(path: String, rootPath: String): String {
+    return when {
+        path == rootPath -> "/"
+        path.startsWith("$rootPath/") -> "/" + path.removePrefix("$rootPath/")
+        else -> path
+    }
+}
+
+val LocalSortOrder = staticCompositionLocalOf { SortOrder.NEWEST }

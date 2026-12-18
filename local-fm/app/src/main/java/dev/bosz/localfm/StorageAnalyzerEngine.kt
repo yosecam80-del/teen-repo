@@ -1,0 +1,1209 @@
+package dev.bosz.localfm
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.StatFs
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+data class SafCachedEntry(
+    val docId: String,
+    val parentDocId: String,
+    val name: String,
+    val isDir: Boolean,
+    val size: Long,
+    val lastModified: Long,
+    val relPath: String = "~",
+    val normName: String = SearchEngine.normalizeVietnamese(name)
+)
+
+data class DeepCachedEntry(
+    val path: String,
+    val parent: String,
+    val name: String,
+    val isDir: Boolean,
+    val size: Long,
+    val lastModified: Long,
+    val normName: String = SearchEngine.normalizeVietnamese(name)
+)
+
+data class SyncReport(
+    val localCount: Int,
+    val safCount: Int,
+    val safConnected: Boolean,
+    val safComplete: Boolean,
+    val deepCount: Int,
+    val deepConnected: Boolean,
+    val deepComplete: Boolean,
+    val prunedFts: Int,
+    val prunedOcr: Int,
+    val prunedVec: Int,
+    val elapsedMs: Long
+) {
+    val totalPruned: Int get() = prunedFts + prunedOcr + prunedVec
+}
+
+/**
+ * Bo dong bo chi muc 3 vung: Bo nho may (RAM 8 luong) + Termux ~/ (SAF) + Vung sau (DeepBridge),
+ * kem xoa dem cu va don ban ghi "tep ma" trong ca 3 kho SQLite tim sau.
+ */
+object UnifiedIndexSync {
+    private val safEntriesRef = AtomicReference<List<SafCachedEntry>>(emptyList())
+    private val deepEntriesRef = AtomicReference<List<DeepCachedEntry>>(emptyList())
+    private val syncing = AtomicBoolean(false)
+    private val lastSyncMs = AtomicReference(0L)
+
+    private val syncPool = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "lfm-sync-3r").apply { isDaemon = true }
+    }
+
+    fun currentSafEntries(): List<SafCachedEntry> = safEntriesRef.get()
+    fun currentDeepEntries(): List<DeepCachedEntry> = deepEntriesRef.get()
+    fun updateSafSnapshot(list: List<SafCachedEntry>) {
+        safEntriesRef.set(list)
+        FolderMetaCache.rebuildFromSafEntries(list)
+    }
+    fun updateDeepSnapshot(list: List<DeepCachedEntry>) {
+        deepEntriesRef.set(list)
+        FolderMetaCache.rebuildFromDeepEntries(list)
+    }
+    fun isSyncing(): Boolean = syncing.get()
+    fun lastSyncTime(): Long = lastSyncMs.get()
+
+    fun syncAllRegions(
+        context: Context,
+        rootDir: File,
+        termuxTreeUri: Uri?,
+        includeDeep: Boolean = DeepBridgeClient.currentStatus().connected,
+        onProgress: ((String) -> Unit)? = null,
+        onDone: ((SyncReport) -> Unit)? = null
+    ) {
+        if (!syncing.compareAndSet(false, true)) {
+            onProgress?.invoke("Đang đồng bộ 3 vùng, chờ hoàn tất...")
+            return
+        }
+        val appCtx = context.applicationContext
+        Thread({
+            val t0 = System.currentTimeMillis()
+            try {
+                onProgress?.invoke("Đang xóa đệm cũ & quét đồng bộ 3 vùng...")
+                FolderMetaCache.invalidateAll()
+                FileOps.invalidateMtimeCache()
+                FileOps.invalidateCategoryCache()
+                TermuxSafOps.invalidateMtimeCache()
+                DeepDirListCache.invalidateAll()
+
+                val localLatch = CountDownLatch(1)
+                var localCnt = 0
+                var localAlive: HashSet<String>? = null
+
+                RamFileIndex.rebuildAsync(appCtx, rootDir, force = true) { cnt, _ ->
+                    localCnt = cnt
+                    val cur = RamFileIndex.currentEntries()
+                    if (cur.isNotEmpty()) {
+                        val set = HashSet<String>(cur.size)
+                        for (e in cur) {
+                            if (!e.isDir) set.add(e.path)
+                        }
+                        localAlive = set
+                    }
+                    localLatch.countDown()
+                }
+
+                val safLatch = CountDownLatch(1)
+                var safCnt = 0
+                var safComplete = false
+                var safAlive: HashSet<String>? = null
+                if (termuxTreeUri != null) {
+                    syncPool.execute {
+                        try {
+                            val (list, ok) = scanSafSnapshot(appCtx, termuxTreeUri)
+                            safEntriesRef.set(list)
+                            FolderMetaCache.rebuildFromSafEntries(list)
+                            safCnt = list.size
+                            safComplete = ok
+                            if (ok) {
+                                val set = HashSet<String>(list.size)
+                                for (e in list) if (!e.isDir) set.add("saf:${e.docId}")
+                                safAlive = set
+                            }
+                        } finally {
+                            safLatch.countDown()
+                        }
+                    }
+                } else {
+                    safEntriesRef.set(emptyList())
+                    safLatch.countDown()
+                }
+
+                var deepConnected = includeDeep && DeepBridgeClient.currentStatus().connected
+                if (!deepConnected && DeepBridgeClient.hasTermuxRunPermission(appCtx)) {
+                    onProgress?.invoke("Đang tự kích trạm Vùng sâu qua Termux...")
+                    deepConnected = DeepBridgeClient.ensureConnectedViaTermux(appCtx, waitMs = 5000L)
+                }
+                val deepLatch = CountDownLatch(1)
+                var deepCnt = 0
+                var deepComplete = false
+                var deepAlive: HashSet<String>? = null
+                if (deepConnected) {
+                    syncPool.execute {
+                        try {
+                            val (list, ok) = scanDeepSnapshot()
+                            deepEntriesRef.set(list)
+                            FolderMetaCache.rebuildFromDeepEntries(list)
+                            deepCnt = list.size
+                            deepComplete = ok
+                            if (ok) {
+                                val set = HashSet<String>(list.size)
+                                for (e in list) if (!e.isDir) set.add("deep:${e.path}")
+                                deepAlive = set
+                            }
+                        } finally {
+                            deepLatch.countDown()
+                        }
+                    }
+                } else {
+                    deepEntriesRef.set(emptyList())
+                    deepLatch.countDown()
+                }
+
+                localLatch.await()
+                safLatch.await()
+                deepLatch.await()
+
+                onProgress?.invoke("Đang dọn bản ghi tệp ma trong 3 kho tìm sâu...")
+                val ftsDb = ContentFtsDb.get(appCtx)
+                val ocrDb = MediaOcrDb.get(appCtx)
+                val vecDb = SemanticVecDb.get(appCtx)
+                val asrDb = AudioAsrDb.get(appCtx)
+
+                var pFts = 0
+                var pOcr = 0
+                var pVec = 0
+                val rootPrefix = rootDir.path.trimEnd('/') + "/"
+
+                localAlive?.let { alive ->
+                    if (alive.isNotEmpty()) {
+                        pFts += ftsDb.pruneMissingPaths(rootPrefix, alive)
+                        pOcr += ocrDb.pruneMissingPaths(rootPrefix, alive)
+                        pVec += vecDb.pruneMissingPaths(rootPrefix, alive)
+                        pOcr += asrDb.pruneMissingPaths(rootPrefix, alive)
+                    }
+                }
+                if (safComplete) {
+                    safAlive?.let { alive ->
+                        pFts += ftsDb.pruneMissingPaths("saf:", alive)
+                        pOcr += ocrDb.pruneMissingPaths("saf:", alive)
+                        pVec += vecDb.pruneMissingPaths("saf:", alive)
+                        pOcr += asrDb.pruneMissingPaths("saf:", alive)
+                    }
+                }
+                if (deepComplete) {
+                    deepAlive?.let { alive ->
+                        pFts += ftsDb.pruneMissingPaths("deep:", alive)
+                        pOcr += ocrDb.pruneMissingPaths("deep:", alive)
+                        pVec += vecDb.pruneMissingPaths("deep:", alive)
+                        pOcr += asrDb.pruneMissingPaths("deep:", alive)
+                    }
+                }
+                if (pFts > 0) ftsDb.optimizeIndex()
+                if (pOcr > 0) {
+                    ocrDb.optimizeIndex()
+                    asrDb.optimizeIndex()
+                }
+
+                val elapsed = System.currentTimeMillis() - t0
+                lastSyncMs.set(System.currentTimeMillis())
+                onDone?.invoke(
+                    SyncReport(
+                        localCount = localCnt,
+                        safCount = safCnt,
+                        safConnected = termuxTreeUri != null,
+                        safComplete = safComplete,
+                        deepCount = deepCnt,
+                        deepConnected = deepConnected,
+                        deepComplete = deepComplete,
+                        prunedFts = pFts,
+                        prunedOcr = pOcr,
+                        prunedVec = pVec,
+                        elapsedMs = elapsed
+                    )
+                )
+            } finally {
+                syncing.set(false)
+            }
+        }, "lfm-sync-master").start()
+    }
+
+    internal fun scanSafSnapshot(
+        context: Context,
+        treeUri: Uri,
+        maxEntries: Int = 45_000,
+        timeoutMs: Long = 18_000L
+    ): Pair<List<SafCachedEntry>, Boolean> {
+        val out = ArrayList<SafCachedEntry>(1024)
+        val rootId = runCatching { TermuxSafOps.rootDocId(treeUri) }.getOrNull() ?: return emptyList<SafCachedEntry>() to false
+        val queue = ArrayDeque<Pair<String, String>>()
+        val visited = HashSet<String>(512)
+        queue.add(rootId to "~")
+        visited.add(rootId)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var truncated = false
+        var rootOk = false
+
+        while (queue.isNotEmpty()) {
+            if (System.currentTimeMillis() > deadline || out.size >= maxEntries) {
+                truncated = true
+                break
+            }
+            val (curId, curRel) = queue.removeFirst()
+            val res = TermuxSafOps.listChildren(
+                context = context,
+                treeUri = treeUri,
+                parentDocId = curId,
+                showHidden = true,
+                sortOrder = SortOrder.NAME_ASC,
+                computeDeepMtime = false
+            )
+            if (curId == rootId) {
+                if (res.isFailure) return emptyList<SafCachedEntry>() to false
+                rootOk = true
+            }
+            val list = res.getOrNull() ?: continue
+            for (it in list) {
+                if (curId == rootId && it.isDir && it.name == "storage") continue
+                out.add(
+                    SafCachedEntry(
+                        docId = it.docId,
+                        parentDocId = curId,
+                        name = it.name,
+                        isDir = it.isDir,
+                        size = it.size,
+                        lastModified = it.lastModified,
+                        relPath = curRel
+                    )
+                )
+                if (it.isDir && visited.add(it.docId)) {
+                    queue.addLast(it.docId to "$curRel/${it.name}")
+                }
+                if (out.size >= maxEntries) {
+                    truncated = true
+                    break
+                }
+            }
+        }
+        return out to (rootOk && !truncated)
+    }
+
+    internal fun scanDeepSnapshot(
+        maxEntries: Int = 60_000,
+        timeoutMs: Long = 18_000L
+    ): Pair<List<DeepCachedEntry>, Boolean> {
+        if (!DeepBridgeClient.currentStatus().connected) return emptyList<DeepCachedEntry>() to false
+        val out = ArrayList<DeepCachedEntry>(2048)
+        val roots = listOf(DeepBridgeProto.DEEP_DATA, DeepBridgeProto.DEEP_OBB)
+        val queue = ArrayDeque<String>()
+        val visited = HashSet<String>(1024)
+        for (r in roots) {
+            queue.add(r)
+            visited.add(r)
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var truncated = false
+        var anyRootOk = false
+
+        while (queue.isNotEmpty()) {
+            if (System.currentTimeMillis() > deadline || out.size >= maxEntries) {
+                truncated = true
+                break
+            }
+            val curPath = queue.removeFirst()
+            val res = DeepBridgeClient.listDir(curPath, showHidden = true, sortOrder = SortOrder.NAME_ASC, computeDeepMtime = false)
+            if (curPath in roots && res.isSuccess) anyRootOk = true
+            val list = res.getOrNull() ?: continue
+            for (it in list) {
+                out.add(
+                    DeepCachedEntry(
+                        path = it.path,
+                        parent = curPath,
+                        name = it.name,
+                        isDir = it.isDir,
+                        size = it.size,
+                        lastModified = it.lastModified
+                    )
+                )
+                if (it.isDir && visited.add(it.path)) {
+                    queue.addLast(it.path)
+                }
+                if (out.size >= maxEntries) {
+                    truncated = true
+                    break
+                }
+            }
+        }
+        return out to (anyRootOk && !truncated)
+    }
+}
+
+// =====================================================================
+// STORAGE ANALYZER + SMART JUNK + 3-TIER DUPLICATES + SMART REORG
+// =====================================================================
+
+enum class AnalyzerCategory(val label: String, val colorHex: Long) {
+    VIDEOS("Video", 0xFF38BDF8),
+    IMAGES("Ảnh", 0xFF34D399),
+    AUDIO("Âm thanh", 0xFFA78BFA),
+    DOCS_CODE("Tài liệu & Code", 0xFFFBBF24),
+    APK_ARCHIVE("APK & Nén", 0xFFFB7185),
+    DEEP_DATA("Vùng sâu (data/obb)", 0xFFF97316),
+    TERMUX("Termux ~/", 0xFF2DD4BF),
+    OTHER("Khác", 0xFF94A3B8),
+    SYSTEM("Hệ thống / Không quyền", 0xFF475569)
+}
+
+enum class JunkRisk { SAFE, REVIEW }
+
+enum class JunkTargetRegion { LOCAL, DEEP }
+
+data class JunkItem(
+    val id: String,
+    val path: String,
+    val name: String,
+    val size: Long,
+    val isDir: Boolean,
+    val region: JunkTargetRegion,
+    val detail: String,
+    val defaultSelected: Boolean
+)
+
+data class JunkGroup(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val risk: JunkRisk,
+    val items: List<JunkItem>
+) {
+    val totalBytes: Long get() = items.sumOf { it.size }
+}
+
+data class DirNodeStat(
+    val path: String,
+    val name: String,
+    val totalBytes: Long,
+    val fileCount: Int,
+    val subDirCount: Int,
+    val childDirPaths: List<String>,
+    val directFiles: List<RamIndexEntry>
+)
+
+data class DuplicateGroup(
+    val sha256: String,
+    val fileSize: Long,
+    val files: List<RamIndexEntry>,
+    val recommendedKeepIndex: Int
+) {
+    val wastedBytes: Long get() = fileSize * (files.size - 1).coerceAtLeast(0)
+}
+
+data class StorageSnapshot(
+    val totalBytes: Long,
+    val freeBytes: Long,
+    val usedBytes: Long,
+    val scannedLocalBytes: Long,
+    val deepBytes: Long,
+    val deepIncluded: Boolean,
+    val termuxBytes: Long,
+    val termuxIncluded: Boolean,
+    val totalLocalFiles: Int,
+    val totalLocalDirs: Int,
+    val categoryBytes: Map<AnalyzerCategory, Long>,
+    val dirStats: Map<String, DirNodeStat>,
+    val largeFiles: List<RamIndexEntry>,
+    val junkGroups: List<JunkGroup>,
+    val generatedAtMs: Long,
+    val scanMs: Long
+)
+
+enum class ReorgMode(val label: String, val desc: String) {
+    BY_TYPE("Theo loại tệp", "Ảnh / Video / Âm thanh / Tài liệu / APK / Nén / Code / Khác"),
+    BY_MONTH("Theo Năm-Tháng", "Gom vào thư mục 2026-11, 2026-10...")
+}
+
+data class ReorgMoveEntry(
+    val source: File,
+    val targetDirName: String,
+    val targetFile: File,
+    val size: Long
+)
+
+data class ReorgPlan(
+    val rootDir: File,
+    val mode: ReorgMode,
+    val moves: List<ReorgMoveEntry>,
+    val skippedProtected: Int,
+    val folderSummary: List<Pair<String, Pair<Int, Long>>>
+) {
+    val totalBytes: Long get() = moves.sumOf { it.size }
+}
+
+data class ReorgUndoLog(
+    val rootDir: File,
+    val mode: ReorgMode,
+    val timestampMs: Long,
+    val movedPairs: List<Pair<File, File>>, // (originalSrc, movedDst)
+    val createdDirs: List<File>
+)
+
+data class ReorgExecResult(
+    val ok: Int,
+    val fail: Int,
+    val firstErr: String,
+    val undoAvailable: Boolean
+)
+
+object StorageAnalyzerEngine {
+
+    private val archiveExts = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso")
+    private val codeExts = setOf(
+        "kt", "java", "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "scss",
+        "c", "cpp", "h", "hpp", "rs", "go", "sh", "bash", "zsh", "gradle", "yml",
+        "yaml", "toml", "ini", "cfg", "conf", "sql", "properties", "smali"
+    )
+    private val tempExts = setOf("tmp", "part", "crdownload", "download", "bak")
+    private val hashPool = Executors.newFixedThreadPool(8) { r ->
+        Thread(r, "lfm-dup-hash").apply { isDaemon = true }
+    }
+
+    private val lastUndoRef = AtomicReference<ReorgUndoLog?>(null)
+    private val lastSnapshotRef = AtomicReference<StorageSnapshot?>(null)
+
+    fun lastUndo(): ReorgUndoLog? = lastUndoRef.get()
+    fun lastSnapshot(): StorageSnapshot? = lastSnapshotRef.get()
+
+    /**
+     * Hang rao bao ve cung: tuyet doi khong tu gom vao rac hay tu doi vi tri.
+     */
+    fun isProtectedPath(path: String): Boolean {
+        val low = path.lowercase(Locale.ROOT)
+        if (low.contains("/localfm/models")) return true
+        if (low.contains("/localfm/libs")) return true
+        if (low.endsWith("/.nomedia")) return true
+        if (low.contains("/.git/") || low.endsWith("/.git")) return true
+        if (low.contains("/android/data/") && low.contains("/files")) return true
+        if (low.contains("/android/obb")) return true
+        return false
+    }
+
+    fun classifyExt(ext: String): AnalyzerCategory {
+        val e = ext.lowercase(Locale.ROOT)
+        return when {
+            e in MediaCategory.VIDEOS.exts -> AnalyzerCategory.VIDEOS
+            e in MediaCategory.IMAGES.exts -> AnalyzerCategory.IMAGES
+            e in MediaCategory.AUDIO.exts -> AnalyzerCategory.AUDIO
+            e in MediaCategory.DOCS.exts || e in codeExts -> AnalyzerCategory.DOCS_CODE
+            e in MediaCategory.APKS.exts || e in archiveExts -> AnalyzerCategory.APK_ARCHIVE
+            else -> AnalyzerCategory.OTHER
+        }
+    }
+
+    fun buildSnapshotFromCurrentData(
+        context: Context,
+        rootDir: File,
+        deepIncluded: Boolean,
+        termuxIncluded: Boolean
+    ): StorageSnapshot {
+        val t0 = System.currentTimeMillis()
+        RamFileIndex.ensureLoadedFromDisk(context)
+        val entries = RamFileIndex.currentEntries()
+        val deepEntries = if (deepIncluded) UnifiedIndexSync.currentDeepEntries() else emptyList()
+        val safEntries = if (termuxIncluded) UnifiedIndexSync.currentSafEntries() else emptyList()
+
+        val rootPath = rootDir.path.trimEnd('/')
+        val stat = runCatching { StatFs(rootPath) }.getOrNull()
+        val totalBytes = stat?.totalBytes ?: 0L
+        val freeBytes = stat?.availableBytes ?: 0L
+        val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+
+        val catBytes = LinkedHashMap<AnalyzerCategory, Long>()
+        for (c in AnalyzerCategory.values()) catBytes[c] = 0L
+
+        val dirSizes = HashMap<String, Long>(4096)
+        val dirFileCounts = HashMap<String, Int>(4096)
+        val dirSubCounts = HashMap<String, Int>(4096)
+        val dirChildDirs = HashMap<String, ArrayList<String>>(2048)
+        val dirDirectFiles = HashMap<String, ArrayList<RamIndexEntry>>(2048)
+        val dirHasAnyChild = HashSet<String>(4096)
+        val allDirs = ArrayList<RamIndexEntry>(2048)
+
+        dirSizes[rootPath] = 0L
+        dirFileCounts[rootPath] = 0
+        dirSubCounts[rootPath] = 0
+
+        var scannedLocalBytes = 0L
+        var fileCount = 0
+        var dirCount = 0
+
+        val largeFiles = ArrayList<RamIndexEntry>(256)
+        val zeroFiles = ArrayList<JunkItem>()
+        val tempFiles = ArrayList<JunkItem>()
+        val logFiles = ArrayList<JunkItem>()
+        val thumbDirs = ArrayList<JunkItem>()
+        val apkCandidates = ArrayList<RamIndexEntry>()
+        val oldDownloadFiles = ArrayList<JunkItem>()
+        val dlPrefix = "$rootPath/Download/"
+        val ninetyDaysAgo = System.currentTimeMillis() - 90L * 24L * 3600L * 1000L
+
+        for (e in entries) {
+            dirHasAnyChild.add(e.parent)
+            if (e.isDir) {
+                dirCount++
+                allDirs.add(e)
+                dirChildDirs.getOrPut(e.parent) { ArrayList() }.add(e.path)
+                dirSubCounts[e.parent] = (dirSubCounts[e.parent] ?: 0) + 1
+                dirSizes.putIfAbsent(e.path, 0L)
+                dirFileCounts.putIfAbsent(e.path, 0)
+                dirSubCounts.putIfAbsent(e.path, 0)
+            } else {
+                fileCount++
+                scannedLocalBytes += e.size
+                val cat = classifyExt(e.ext)
+                catBytes[cat] = (catBytes[cat] ?: 0L) + e.size
+                dirDirectFiles.getOrPut(e.parent) { ArrayList() }.add(e)
+
+                // Cong don len cac thu muc cha cho toi rootPath
+                var p = e.parent
+                var guard = 0
+                while (p.length >= rootPath.length && guard < 32) {
+                    dirSizes[p] = (dirSizes[p] ?: 0L) + e.size
+                    dirFileCounts[p] = (dirFileCounts[p] ?: 0) + 1
+                    if (p == rootPath) break
+                    val slash = p.lastIndexOf('/')
+                    if (slash <= 0) break
+                    p = p.substring(0, slash)
+                    guard++
+                }
+
+                if (e.size >= 50L * 1024L * 1024L) {
+                    largeFiles.add(e)
+                }
+
+                if (!isProtectedPath(e.path)) {
+                    when {
+                        e.size == 0L -> {
+                            zeroFiles.add(
+                                JunkItem(
+                                    id = "zero:${e.path}",
+                                    path = e.path,
+                                    name = e.name,
+                                    size = 0L,
+                                    isDir = false,
+                                    region = JunkTargetRegion.LOCAL,
+                                    detail = e.parent.removePrefix(rootPath).ifEmpty { "/" },
+                                    defaultSelected = true
+                                )
+                            )
+                        }
+                        e.ext in tempExts -> {
+                            tempFiles.add(
+                                JunkItem(
+                                    id = "tmp:${e.path}",
+                                    path = e.path,
+                                    name = e.name,
+                                    size = e.size,
+                                    isDir = false,
+                                    region = JunkTargetRegion.LOCAL,
+                                    detail = e.parent.removePrefix(rootPath).ifEmpty { "/" },
+                                    defaultSelected = true
+                                )
+                            )
+                        }
+                        e.ext == "log" -> {
+                            logFiles.add(
+                                JunkItem(
+                                    id = "log:${e.path}",
+                                    path = e.path,
+                                    name = e.name,
+                                    size = e.size,
+                                    isDir = false,
+                                    region = JunkTargetRegion.LOCAL,
+                                    detail = e.parent.removePrefix(rootPath).ifEmpty { "/" },
+                                    defaultSelected = true
+                                )
+                            )
+                        }
+                        e.ext == "apk" -> apkCandidates.add(e)
+                    }
+                    if (e.path.startsWith(dlPrefix) && e.lastModified > 0L && e.lastModified < ninetyDaysAgo && e.size >= 1024L * 1024L) {
+                        oldDownloadFiles.add(
+                            JunkItem(
+                                id = "olddl:${e.path}",
+                                path = e.path,
+                                name = e.name,
+                                size = e.size,
+                                isDir = false,
+                                region = JunkTargetRegion.LOCAL,
+                                detail = "Tải về từ ${FileOps.formatTime(e.lastModified)}",
+                                defaultSelected = false
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Thu muc rong & .thumbnails
+        val emptyDirs = ArrayList<JunkItem>()
+        for (d in allDirs) {
+            if (isProtectedPath(d.path)) continue
+            if (d.name == ".thumbnails") {
+                val sz = dirSizes[d.path] ?: 0L
+                if (sz > 0L || (dirFileCounts[d.path] ?: 0) > 0) {
+                    thumbDirs.add(
+                        JunkItem(
+                            id = "thumb:${d.path}",
+                            path = d.path,
+                            name = ".thumbnails",
+                            size = sz,
+                            isDir = true,
+                            region = JunkTargetRegion.LOCAL,
+                            detail = d.parent.removePrefix(rootPath).ifEmpty { "/" } + " (${dirFileCounts[d.path] ?: 0} tệp)",
+                            defaultSelected = true
+                        )
+                    )
+                }
+                continue
+            }
+            if (!d.isHidden && !dirHasAnyChild.contains(d.path)) {
+                val rel = d.parent.removePrefix(rootPath).ifEmpty { "/" }
+                if (!d.path.startsWith("$rootPath/Android")) {
+                    emptyDirs.add(
+                        JunkItem(
+                            id = "empty:${d.path}",
+                            path = d.path,
+                            name = d.name,
+                            size = 0L,
+                            isDir = true,
+                            region = JunkTargetRegion.LOCAL,
+                            detail = "Thư mục rỗng trong $rel",
+                            defaultSelected = true
+                        )
+                    )
+                }
+            }
+        }
+
+        // Doi chieu APK voi PackageManager
+        val apkJunk = ArrayList<JunkItem>(apkCandidates.size)
+        val pm = context.packageManager
+        for (apk in apkCandidates.sortedByDescending { it.size }.take(120)) {
+            val statusLabel = classifyApkInstallStatus(pm, apk.path)
+            val isAlreadyInstalled = statusLabel.startsWith("Đã cài")
+            apkJunk.add(
+                JunkItem(
+                    id = "apk:${apk.path}",
+                    path = apk.path,
+                    name = apk.name,
+                    size = apk.size,
+                    isDir = false,
+                    region = JunkTargetRegion.LOCAL,
+                    detail = "$statusLabel • ${apk.parent.removePrefix(rootPath).ifEmpty { "/" }}",
+                    defaultSelected = isAlreadyInstalled
+                )
+            )
+        }
+
+        // Vung sau (Android/data + Android/obb) & cache app
+        var deepBytes = 0L
+        val deepCacheSizes = HashMap<String, Long>()
+        val deepCacheCounts = HashMap<String, Int>()
+        val dataPrefix = "${DeepBridgeProto.DEEP_DATA}/"
+        for (de in deepEntries) {
+            if (!de.isDir) {
+                deepBytes += de.size
+                if (de.path.startsWith(dataPrefix)) {
+                    val rest = de.path.removePrefix(dataPrefix)
+                    val parts = rest.split('/')
+                    if (parts.size >= 3 && (parts[1] == "cache" || parts[1] == "code_cache")) {
+                        val cacheRoot = "$dataPrefix${parts[0]}/${parts[1]}"
+                        deepCacheSizes[cacheRoot] = (deepCacheSizes[cacheRoot] ?: 0L) + de.size
+                        deepCacheCounts[cacheRoot] = (deepCacheCounts[cacheRoot] ?: 0) + 1
+                    }
+                }
+            }
+        }
+        catBytes[AnalyzerCategory.DEEP_DATA] = deepBytes
+
+        val deepCacheJunk = deepCacheSizes.entries
+            .filter { it.value >= 256L * 1024L }
+            .sortedByDescending { it.value }
+            .map { (cachePath, sz) ->
+                val pkg = cachePath.removePrefix(dataPrefix).substringBefore('/')
+                val sub = cachePath.substringAfterLast('/')
+                val appLabel = runCatching {
+                    val ai = pm.getApplicationInfo(pkg, 0)
+                    pm.getApplicationLabel(ai)?.toString() ?: pkg
+                }.getOrDefault(pkg)
+                JunkItem(
+                    id = "dcache:$cachePath",
+                    path = cachePath,
+                    name = "$appLabel ($sub)",
+                    size = sz,
+                    isDir = true,
+                    region = JunkTargetRegion.DEEP,
+                    detail = "$pkg • ${deepCacheCounts[cachePath] ?: 0} tệp",
+                    defaultSelected = false
+                )
+            }
+
+        // Termux ~/
+        var termuxBytes = 0L
+        for (se in safEntries) {
+            if (!se.isDir) termuxBytes += se.size
+        }
+        catBytes[AnalyzerCategory.TERMUX] = termuxBytes
+
+        // He thong / khong quyen doc = Used - (Local + Deep)
+        // (Termux nam o phan vung /data/data cung chung StatFs /data voi /storage/emulated/0)
+        val knownSum = scannedLocalBytes + deepBytes + termuxBytes
+        catBytes[AnalyzerCategory.SYSTEM] = (usedBytes - knownSum).coerceAtLeast(0L)
+
+        // Xay dirStats cho drill-down
+        val dirStats = HashMap<String, DirNodeStat>(dirSizes.size)
+        for ((path, sz) in dirSizes) {
+            val childDirs = (dirChildDirs[path] ?: emptyList())
+                .sortedByDescending { dirSizes[it] ?: 0L }
+            val files = (dirDirectFiles[path] ?: emptyList())
+                .sortedByDescending { it.size }
+            val name = if (path == rootPath) "Bộ nhớ chính" else path.substringAfterLast('/')
+            dirStats[path] = DirNodeStat(
+                path = path,
+                name = name,
+                totalBytes = sz,
+                fileCount = dirFileCounts[path] ?: 0,
+                subDirCount = dirSubCounts[path] ?: 0,
+                childDirPaths = childDirs,
+                directFiles = files
+            )
+        }
+
+        val junkGroups = ArrayList<JunkGroup>()
+        if (thumbDirs.isNotEmpty()) {
+            junkGroups.add(JunkGroup("thumbs", "Đệm ảnh thu nhỏ (.thumbnails)", "Hệ thống tự dựng lại khi cần, xóa rất an toàn", JunkRisk.SAFE, thumbDirs.sortedByDescending { it.size }))
+        }
+        if (tempFiles.isNotEmpty()) {
+            junkGroups.add(JunkGroup("temp", "Tệp tải dở & tạm (.tmp/.part/.bak)", "Rác phát sinh khi tải đứt quãng", JunkRisk.SAFE, tempFiles.sortedByDescending { it.size }))
+        }
+        if (apkJunk.isNotEmpty()) {
+            junkGroups.add(JunkGroup("apks", "Gói cài đặt APK", "Đối chiếu trực tiếp với app đã cài trên máy", JunkRisk.SAFE, apkJunk))
+        }
+        if (logFiles.isNotEmpty()) {
+            junkGroups.add(JunkGroup("logs", "Tệp nhật ký (.log)", "Nhật ký chạy ứng dụng cũ", JunkRisk.SAFE, logFiles.sortedByDescending { it.size }))
+        }
+        if (zeroFiles.isNotEmpty()) {
+            junkGroups.add(JunkGroup("zero", "Tệp rỗng 0 byte", "Tệp không có nội dung", JunkRisk.SAFE, zeroFiles.take(300)))
+        }
+        if (emptyDirs.isNotEmpty()) {
+            junkGroups.add(JunkGroup("emptydir", "Thư mục rỗng", "Không chứa tệp hay thư mục con (đã chừa thư mục ẩn)", JunkRisk.SAFE, emptyDirs.take(300)))
+        }
+        if (deepCacheJunk.isNotEmpty()) {
+            junkGroups.add(JunkGroup("deepcache", "Đệm ứng dụng Android/data/*/cache", "Đọc qua Vùng sâu (uid=2000) — tuyệt đối không chạm files/", JunkRisk.REVIEW, deepCacheJunk))
+        }
+        if (oldDownloadFiles.isNotEmpty()) {
+            junkGroups.add(JunkGroup("olddl", "Tải xuống cũ trên 90 ngày (>1MB)", "Kiểm tra lại trước khi tích xóa", JunkRisk.REVIEW, oldDownloadFiles.sortedByDescending { it.size }.take(150)))
+        }
+
+        largeFiles.sortByDescending { it.size }
+
+        val snap = StorageSnapshot(
+            totalBytes = totalBytes,
+            freeBytes = freeBytes,
+            usedBytes = usedBytes,
+            scannedLocalBytes = scannedLocalBytes,
+            deepBytes = deepBytes,
+            deepIncluded = deepIncluded,
+            termuxBytes = termuxBytes,
+            termuxIncluded = termuxIncluded,
+            totalLocalFiles = fileCount,
+            totalLocalDirs = dirCount,
+            categoryBytes = catBytes,
+            dirStats = dirStats,
+            largeFiles = largeFiles,
+            junkGroups = junkGroups,
+            generatedAtMs = System.currentTimeMillis(),
+            scanMs = System.currentTimeMillis() - t0
+        )
+        lastSnapshotRef.set(snap)
+        return snap
+    }
+
+    @Suppress("DEPRECATION")
+    private fun classifyApkInstallStatus(pm: android.content.pm.PackageManager, apkPath: String): String {
+        val arch = runCatching { pm.getPackageArchiveInfo(apkPath, 0) }.getOrNull() ?: return "APK không đọc được"
+        val pkg = arch.packageName ?: return "APK chưa cài"
+        val apkVer = if (Build.VERSION.SDK_INT >= 28) arch.longVersionCode else arch.versionCode.toLong()
+        val installed = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull() ?: return "Chưa cài ($pkg)"
+        val instVer = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
+        return when {
+            instVer > apkVer -> "Đã cài bản mới hơn (v$instVer > v$apkVer)"
+            instVer == apkVer -> "Đã cài trùng bản (v$apkVer)"
+            else -> "Bản cũ hơn trên máy (chưa nâng cấp)"
+        }
+    }
+
+    /**
+     * San trung lap 3 tang chinh xac 100% tung bit:
+     * Tang 1: Cung dung luong -> Tang 2: Van tay 3 diem (64KB dau/giua/cuoi) 8 luong -> Tang 3: SHA-256 toan tep.
+     */
+    fun scanDuplicatesAsync(
+        entries: List<RamIndexEntry>,
+        minSizeBytes: Long = 1024L,
+        onProgress: (String) -> Unit,
+        onDone: (List<DuplicateGroup>, Long) -> Unit
+    ) {
+        Thread({
+            val t0 = System.currentTimeMillis()
+            try {
+                onProgress("Tầng 1/3: Gom tệp cùng kích thước...")
+                val bySize = HashMap<Long, ArrayList<RamIndexEntry>>()
+                for (e in entries) {
+                    if (e.isDir || e.size < minSizeBytes) continue
+                    if (isProtectedPath(e.path)) continue
+                    bySize.getOrPut(e.size) { ArrayList(2) }.add(e)
+                }
+                val sizeCandidates = ArrayList<RamIndexEntry>()
+                for ((_, grp) in bySize) {
+                    if (grp.size >= 2) sizeCandidates.addAll(grp)
+                }
+                if (sizeCandidates.isEmpty()) {
+                    onDone(emptyList(), System.currentTimeMillis() - t0)
+                    return@Thread
+                }
+
+                onProgress("Tầng 2/3: Quét vân tay nhanh 3 điểm (${sizeCandidates.size} ứng viên)...")
+                val quickBuckets = ConcurrentHashMap<String, ArrayList<RamIndexEntry>>()
+                val qDone = AtomicInteger(0)
+                val qLatch = CountDownLatch(sizeCandidates.size)
+                for (e in sizeCandidates) {
+                    hashPool.execute {
+                        try {
+                            val sig = computeQuickFingerprint(File(e.path), e.size)
+                            if (sig != null) {
+                                val key = "${e.size}:$sig"
+                                val list = quickBuckets.computeIfAbsent(key) { ArrayList(2) }
+                                synchronized(list) { list.add(e) }
+                            }
+                        } finally {
+                            qDone.incrementAndGet()
+                            qLatch.countDown()
+                        }
+                    }
+                }
+                qLatch.await()
+
+                val fullCandidates = ArrayList<RamIndexEntry>()
+                for ((_, grp) in quickBuckets) {
+                    if (grp.size >= 2) fullCandidates.addAll(grp)
+                }
+                if (fullCandidates.isEmpty()) {
+                    onDone(emptyList(), System.currentTimeMillis() - t0)
+                    return@Thread
+                }
+
+                onProgress("Tầng 3/3: Kiểm chứng SHA-256 toàn tệp (${fullCandidates.size} tệp)...")
+                val shaBuckets = ConcurrentHashMap<String, ArrayList<RamIndexEntry>>()
+                val fLatch = CountDownLatch(fullCandidates.size)
+                for (e in fullCandidates) {
+                    hashPool.execute {
+                        try {
+                            val sha = computeFullSha256(File(e.path))
+                            if (sha != null) {
+                                val list = shaBuckets.computeIfAbsent(sha) { ArrayList(2) }
+                                synchronized(list) { list.add(e) }
+                            }
+                        } finally {
+                            fLatch.countDown()
+                        }
+                    }
+                }
+                fLatch.await()
+
+                val groups = ArrayList<DuplicateGroup>()
+                for ((sha, grp) in shaBuckets) {
+                    if (grp.size >= 2) {
+                        val sorted = grp.sortedBy { it.path }
+                        val keepIdx = pickBestOriginalIndex(sorted)
+                        groups.add(
+                            DuplicateGroup(
+                                sha256 = sha,
+                                fileSize = sorted.first().size,
+                                files = sorted,
+                                recommendedKeepIndex = keepIdx
+                            )
+                        )
+                    }
+                }
+                groups.sortByDescending { it.wastedBytes }
+                onDone(groups, System.currentTimeMillis() - t0)
+            } catch (_: Throwable) {
+                onDone(emptyList(), System.currentTimeMillis() - t0)
+            }
+        }, "lfm-dup-master").start()
+    }
+
+    private fun computeQuickFingerprint(file: File, size: Long): String? = runCatching {
+        if (!file.isFile || !file.canRead()) return null
+        val md = MessageDigest.getInstance("SHA-256")
+        val chunk = 64 * 1024
+        val buf = ByteArray(chunk)
+        RandomAccessFile(file, "r").use { raf ->
+            if (size <= chunk * 3L) {
+                var n = raf.read(buf)
+                while (n > 0) {
+                    md.update(buf, 0, n)
+                    n = raf.read(buf)
+                }
+            } else {
+                // Dau
+                val n1 = raf.read(buf, 0, chunk)
+                if (n1 > 0) md.update(buf, 0, n1)
+                // Giua
+                raf.seek((size / 2L) - (chunk / 2L))
+                val n2 = raf.read(buf, 0, chunk)
+                if (n2 > 0) md.update(buf, 0, n2)
+                // Cuoi
+                raf.seek(size - chunk)
+                val n3 = raf.read(buf, 0, chunk)
+                if (n3 > 0) md.update(buf, 0, n3)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    private fun computeFullSha256(file: File): String? = runCatching {
+        if (!file.isFile || !file.canRead()) return null
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(256 * 1024)
+        FileInputStream(file).use { fis ->
+            var n = fis.read(buf)
+            while (n > 0) {
+                md.update(buf, 0, n)
+                n = fis.read(buf)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    private fun pickBestOriginalIndex(files: List<RamIndexEntry>): Int {
+        var bestIdx = 0
+        var bestScore = Int.MIN_VALUE
+        for (i in files.indices) {
+            val f = files[i]
+            val lowPath = f.path.lowercase(Locale.ROOT)
+            val lowName = f.name.lowercase(Locale.ROOT)
+            var score = 0
+            if (lowPath.contains("/dcim/") || lowPath.contains("/documents/") || lowPath.contains("/pictures/") || lowPath.contains("/movies/")) score += 40
+            if (lowPath.contains("/download/")) score -= 20
+            if (lowPath.contains("whatsapp") || lowPath.contains("telegram") || lowPath.contains("zalo") || lowPath.contains("cache")) score -= 25
+            if (Regex("""\(\d+\)\.[^.]+$""").containsMatchIn(lowName) || lowName.contains("copy") || lowName.contains("sao chép")) score -= 35
+            score -= (f.path.length / 20)
+            // Uu tien ngay sua cu hon (ban goc)
+            if (score > bestScore || (score == bestScore && f.lastModified < files[bestIdx].lastModified)) {
+                bestScore = score
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    // -----------------------------------------------------------------
+    // SMART REORG (DRY-RUN PREVIEW + EXECUTE + 1-TAP UNDO)
+    // -----------------------------------------------------------------
+
+    fun buildReorgPlan(targetDir: File, mode: ReorgMode): ReorgPlan {
+        val children = targetDir.listFiles()?.filter { it.isFile } ?: emptyList()
+        val moves = ArrayList<ReorgMoveEntry>()
+        val reservedTargets = HashSet<String>()
+        val summaryMap = LinkedHashMap<String, Pair<Int, Long>>()
+        var skipped = 0
+        val ymFmt = SimpleDateFormat("yyyy-MM", Locale.ROOT)
+
+        for (f in children.sortedBy { it.name.lowercase(Locale.ROOT) }) {
+            if (f.name.startsWith(".") || isProtectedPath(f.path)) {
+                skipped++
+                continue
+            }
+            val bucket = when (mode) {
+                ReorgMode.BY_TYPE -> reorgBucketForFile(f)
+                ReorgMode.BY_MONTH -> ymFmt.format(Date(f.lastModified().coerceAtLeast(0L)))
+            }
+            val destFolder = File(targetDir, bucket)
+            val destFile = pickUniqueDestFile(destFolder, f.name, reservedTargets)
+            reservedTargets.add(destFile.path)
+            val sz = f.length()
+            moves.add(ReorgMoveEntry(source = f, targetDirName = bucket, targetFile = destFile, size = sz))
+            val cur = summaryMap[bucket] ?: (0 to 0L)
+            summaryMap[bucket] = (cur.first + 1) to (cur.second + sz)
+        }
+
+        val summary = summaryMap.entries
+            .sortedByDescending { it.value.second }
+            .map { it.key to it.value }
+
+        return ReorgPlan(
+            rootDir = targetDir,
+            mode = mode,
+            moves = moves,
+            skippedProtected = skipped,
+            folderSummary = summary
+        )
+    }
+
+    private fun reorgBucketForFile(file: File): String {
+        val ext = file.extension.lowercase(Locale.ROOT)
+        return when {
+            ext in MediaCategory.IMAGES.exts -> "Ảnh"
+            ext in MediaCategory.VIDEOS.exts -> "Video"
+            ext in MediaCategory.AUDIO.exts -> "Âm thanh"
+            ext in MediaCategory.APKS.exts -> "APK"
+            ext in archiveExts -> "Nén"
+            ext in codeExts -> "Code"
+            ext in MediaCategory.DOCS.exts -> "Tài liệu"
+            else -> "Khác"
+        }
+    }
+
+    private fun pickUniqueDestFile(destDir: File, rawName: String, reserved: Set<String>): File {
+        var candidate = File(destDir, rawName)
+        if (!candidate.exists() && candidate.path !in reserved) return candidate
+        val dot = rawName.lastIndexOf('.')
+        val stem = if (dot > 0) rawName.substring(0, dot) else rawName
+        val ext = if (dot > 0) rawName.substring(dot) else ""
+        var idx = 1
+        while (idx < 9999) {
+            candidate = File(destDir, "$stem ($idx)$ext")
+            if (!candidate.exists() && candidate.path !in reserved) return candidate
+            idx++
+        }
+        return File(destDir, "${stem}_${System.currentTimeMillis()}$ext")
+    }
+
+    fun executeReorgPlanAsync(
+        plan: ReorgPlan,
+        onDone: (ReorgExecResult) -> Unit
+    ) {
+        Thread({
+            var ok = 0
+            var fail = 0
+            var firstErr = ""
+            val movedPairs = ArrayList<Pair<File, File>>(plan.moves.size)
+            val createdDirs = ArrayList<File>()
+            val seenDirs = HashSet<String>()
+
+            for (m in plan.moves) {
+                try {
+                    val parent = m.targetFile.parentFile ?: continue
+                    if (!parent.exists()) {
+                        if (parent.mkdirs() && seenDirs.add(parent.path)) {
+                            createdDirs.add(parent)
+                        }
+                    }
+                    if (m.targetFile.exists()) {
+                        throw IllegalStateException("Đích đã tồn tại: ${m.targetFile.name}")
+                    }
+                    val renamed = m.source.renameTo(m.targetFile)
+                    if (!renamed) {
+                        copyAndDeleteSafe(m.source, m.targetFile)
+                    }
+                    movedPairs.add(m.source to m.targetFile)
+                    ok++
+                } catch (t: Throwable) {
+                    fail++
+                    if (firstErr.isEmpty()) firstErr = t.message ?: "Lỗi dời tệp"
+                }
+            }
+
+            if (movedPairs.isNotEmpty()) {
+                lastUndoRef.set(
+                    ReorgUndoLog(
+                        rootDir = plan.rootDir,
+                        mode = plan.mode,
+                        timestampMs = System.currentTimeMillis(),
+                        movedPairs = movedPairs,
+                        createdDirs = createdDirs
+                    )
+                )
+            }
+            onDone(ReorgExecResult(ok = ok, fail = fail, firstErr = firstErr, undoAvailable = movedPairs.isNotEmpty()))
+        }, "lfm-reorg-exec").start()
+    }
+
+    fun undoLastReorgAsync(onDone: (ReorgExecResult) -> Unit) {
+        val log = lastUndoRef.get()
+        if (log == null) {
+            onDone(ReorgExecResult(0, 0, "Không có lượt gom nào để hoàn tác", false))
+            return
+        }
+        Thread({
+            var ok = 0
+            var fail = 0
+            var firstErr = ""
+            for ((origSrc, movedDst) in log.movedPairs.asReversed()) {
+                try {
+                    if (!movedDst.exists()) continue
+                    if (origSrc.exists()) {
+                        throw IllegalStateException("Vị trí cũ đã có tệp: ${origSrc.name}")
+                    }
+                    origSrc.parentFile?.mkdirs()
+                    if (!movedDst.renameTo(origSrc)) {
+                        copyAndDeleteSafe(movedDst, origSrc)
+                    }
+                    ok++
+                } catch (t: Throwable) {
+                    fail++
+                    if (firstErr.isEmpty()) firstErr = t.message ?: "Lỗi hoàn tác"
+                }
+            }
+            for (d in log.createdDirs) {
+                runCatching {
+                    if (d.isDirectory && (d.listFiles()?.isEmpty() == true)) d.delete()
+                }
+            }
+            if (fail == 0) lastUndoRef.set(null)
+            onDone(ReorgExecResult(ok = ok, fail = fail, firstErr = firstErr, undoAvailable = lastUndoRef.get() != null))
+        }, "lfm-reorg-undo").start()
+    }
+
+    private fun copyAndDeleteSafe(src: File, dst: File) {
+        val buf = ByteArray(256 * 1024)
+        FileInputStream(src).use { ins ->
+            FileOutputStream(dst).use { outs ->
+                var n = ins.read(buf)
+                while (n > 0) {
+                    outs.write(buf, 0, n)
+                    n = ins.read(buf)
+                }
+                outs.fd.sync()
+            }
+        }
+        if (dst.length() != src.length()) {
+            dst.delete()
+            throw IllegalStateException("Sai kích thước sau khi chép")
+        }
+        if (!src.delete()) {
+            throw IllegalStateException("Đã chép nhưng không xóa được bản gốc")
+        }
+    }
+}
