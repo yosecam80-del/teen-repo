@@ -89,10 +89,11 @@ object DeepBridgeClient {
     private const val TERMUX_ACTION_RUN = "com.termux.RUN_COMMAND"
     private const val TERMUX_PERM_RUN = "com.termux.permission.RUN_COMMAND"
     private const val TERMUX_BASH = "/data/data/com.termux/files/usr/bin/bash"
-    private const val TERMUX_BRIDGE_SCRIPT = "/data/data/com.termux/files/home/local-fm/scripts/start-deep-bridge.sh"
-    private const val TERMUX_DL_MODEL_SCRIPT = "/data/data/com.termux/files/home/local-fm/scripts/download-model.sh"
-    private const val TERMUX_MEDIA_STUDIO_SCRIPT = "/data/data/com.termux/files/home/local-fm/scripts/media-studio.sh"
-    private const val TERMUX_WORKDIR = "/data/data/com.termux/files/home/local-fm"
+    private const val TERMUX_PROJECT_ROOT = "/data/data/com.termux/files/home/teen-repo/local-fm"
+    private const val TERMUX_BRIDGE_SCRIPT = TERMUX_PROJECT_ROOT + "/scripts/start-deep-bridge.sh"
+    private const val TERMUX_DL_MODEL_SCRIPT = TERMUX_PROJECT_ROOT + "/scripts/download-model.sh"
+    private const val TERMUX_MEDIA_STUDIO_SCRIPT = TERMUX_PROJECT_ROOT + "/scripts/media-studio.sh"
+    private const val TERMUX_WORKDIR = TERMUX_PROJECT_ROOT
 
     @Volatile private var lastAutoStartMs = 0L
 

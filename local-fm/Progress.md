@@ -360,6 +360,19 @@ Chỉ tạo từng hồ sơ khi đến giai đoạn tương ứng và đã xác 
 
 ## 9. Trạng thái tiếp theo
 
-- Công việc hiện tại: lưu kế hoạch kiểm toán đã duyệt.
-- Sau khi xác minh checkpoint: bắt đầu Giai đoạn 1 — phục hồi trạng thái, kiểm tra hash và thiết lập đường cơ sở.
-- Chưa được phép tự sửa mã nguồn, xóa dữ liệu, cấp quyền mới hoặc thực hiện thao tác phá hủy.
+- Công việc hiện tại: đồng nhất đường dẫn source, build wrapper, DeepBridge và hồ sơ sống sau migration.
+- Checkpoint path alignment được ghi tại mục 0E bên dưới.
+- Bước kế tiếp: chạy `~/teen-repo/local-fm/artifacts/build.sh --check` sau khi checkpoint path alignment được xác minh PASS.
+- Chưa được phép tự build, cài app, cấp quyền mới hoặc thực hiện thao tác phá hủy nếu chưa có duyệt riêng.
+
+
+## 0E. Checkpoint Migration & Path Alignment (20261218T153735Z)
+
+- **Cloud baseline đã đối chiếu:** branch `main`, HEAD `129ebce388373d86f9e807295f6920c213befa31`, upstream `origin/main` tại thời điểm chạy; HEAD khớp upstream và Git worktree sạch trước thay đổi.
+- **Bản đồ Local hiện hành:** Git root `~/teen-repo`; source root và hai sổ sống `~/teen-repo/local-fm`; build wrapper `local-fm/artifacts/build.sh`; script vận hành `local-fm/scripts/`.
+- **Path alignment:** `build.sh` tự suy ra project root từ vị trí script, vẫn giữ biến override `LOCALFM_PROJ_DIR`; `DeepBridge.kt` dùng chung `TERMUX_PROJECT_ROOT` cho ba script và `WORKDIR`.
+- **Phạm vi thay đổi:** `artifacts/build.sh`, `DeepBridge.kt`, `Anchor.md`, `Progress.md`. Ba script vận hành không bị sửa.
+- **Legacy được bảo toàn:** `~/local-fm` và `~/None/active/local-fm` giữ nguyên, không còn là source/runtime root hoặc hồ sơ sống chính thức.
+- **Lịch sử:** các đường dẫn cũ trong checkpoint trước mục này là thông tin lịch sử tại thời điểm ghi, không phải hướng dẫn vận hành hiện hành.
+- **Git trạng thái trước thay đổi:** branch `main`, HEAD `129ebce388373d86f9e807295f6920c213befa31`, upstream `origin/main` @ `129ebce388373d86f9e807295f6920c213befa31`; trạng thái sạch. Kết quả sau thay đổi được xác nhận bằng log phiên `path-align-20261218T153735Z-22640`.
+- **Giới hạn:** checkpoint này chỉ xác nhận đồng nhất đường dẫn và hồ sơ; chưa xác nhận build, cài đặt hay runtime Android/DEEP.

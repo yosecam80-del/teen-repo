@@ -1,7 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 
-PROJ_DIR="${LOCALFM_PROJ_DIR:-/data/data/com.termux/files/home/local-fm}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+DEFAULT_PROJ_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+PROJ_DIR="${LOCALFM_PROJ_DIR:-$DEFAULT_PROJ_DIR}"
 AB_BUILD="${LOCALFM_AB_BUILD:-/data/data/com.termux/files/home/android-build/bin/ab-build.sh}"
 AB_SDK_ROOT="${LOCALFM_SDK_ROOT:-/data/data/com.termux/files/home/android-sdk}"
 PROFILE="${LOCALFM_AB_PROFILE:-max-latest}"

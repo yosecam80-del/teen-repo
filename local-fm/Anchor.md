@@ -65,13 +65,13 @@ Local FM phải hướng đến năm tiêu chí:
 - **Hệ build:** Trỏ hoàn toàn sang `~/android-build/bin/ab-build.sh` (mốc `v1.4.2` @ `15a8d7c`, hồ sơ `profiles/max-latest.env`) với SDK chính thức đã vá Hybrid ARM64 tại `~/android-sdk`.
 - **Stack chuẩn:** **Gradle `9.9.3`** | **OpenJDK `21`** | **AGP `9.5.3`** (Built-in Kotlin **`2.5.0`**) | **Compose BOM `2026.12.00`** (`Material3 1.5.0`) | `compileSdk 37.2` | `targetSdk 37` | `minSdk 26` | `buildTools 37.0.0` | ABI `arm64-v8a`.
 - **Ranh giới sạch nguồn:**
-  - Script build đặt **ngoài source** tại `~/None/active/local-fm/artifacts/build.sh` (SHA256 `d316cbe1c2039c5a9ae7d84ce836a78de55cbaef239764fb088eebaacc63e00d`).
-  - Thư mục `~/local-fm/scripts/` chỉ giữ script vận hành/điều khiển app (`download-model.sh`, `media-studio.sh`, `start-deep-bridge.sh`).
+  - Script build nằm trong source tại `~/teen-repo/local-fm/artifacts/build.sh` (SHA256 `d316cbe1c2039c5a9ae7d84ce836a78de55cbaef239764fb088eebaacc63e00d`).
+  - Thư mục `~/teen-repo/local-fm/scripts/` chỉ giữ script vận hành/điều khiển app (`download-model.sh`, `media-studio.sh`, `start-deep-bridge.sh`).
   - Cấu hình Gradle nằm trong `gradle/libs.versions.toml`, `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, `gradle.properties` và `app/proguard-rules.pro`.
 
 ### 2. Luật cứng khi build (`MUST / MUST NOT`)
 
-1. **KHÔNG tạo `local.properties`** trong `~/local-fm/` (AGP ưu tiên `sdk.dir` trong file này và sẽ đè `ANDROID_SDK_ROOT` của `ab-build.sh`; `artifacts/build.sh` sẽ chặn ngay nếu phát hiện).
+1. **KHÔNG tạo `local.properties`** trong `~/teen-repo/local-fm/` (AGP ưu tiên `sdk.dir` trong file này và sẽ đè `ANDROID_SDK_ROOT` của `ab-build.sh`; `artifacts/build.sh` sẽ chặn ngay nếu phát hiện).
 2. **KHÔNG apply `org.jetbrains.kotlin.android`** trong `build.gradle.kts` / `app/build.gradle.kts` (AGP 9.5.3 dùng Built-in Kotlin).
 3. **KHÔNG hardcode mật khẩu keystore hay IP ADB:** Ký Release đọc động qua 4 biến `AB_KEYSTORE_PATH`, `AB_KEYSTORE_PASS`, `AB_KEY_ALIAS`, `AB_KEY_PASS` (PKCS12, `v1=false`, `v2=true`, `v3=true`, R8 full minify + `shrinkResources`); ADB luôn quét `adb devices` để lấy IP động **chỉ khớp cứng cổng `:5555`** (không hardcode IP, không fallback sang cổng khác; công thức chuẩn: `adb devices | awk 'NR>1 && $2=="device" && $1 ~ /:5555$/ {print $1; exit}'`).
 4. **Chốt hậu kiểm bắt buộc:** Mọi lệnh qua `artifacts/build.sh` tự động chạy hậu kiểm APK (`zipalign`, `apksigner --verbose --print-certs`, `aapt dump badging`, `sha256sum`), hậu kiểm AAB (`unzip -tqq`, cấu trúc `BundleConfig/manifest/resources/dex`, `jarsigner -verify` đọc qua tệp tạm chống `SIGPIPE`) và chốt riêng **`0 ACCESS_NETWORK_STATE`**.
@@ -92,9 +92,9 @@ chmod 600 ~/.android/localfm-release.p12
 
 | Mục đích | Lệnh chạy trong Termux | Đầu ra & Tiêu chí PASS |
 | :--- | :--- | :--- |
-| Kiểm tra toolchain & môi trường sạch | `~/None/active/local-fm/artifacts/build.sh --check` | `AB_BUILD_CHECK=PASS` & `LOCALFM_CHECK=PASS` |
-| Build **Debug APK** | `~/None/active/local-fm/artifacts/build.sh debug` | `app/build/outputs/apk/debug/app-debug.apk`, `ZIPALIGN/SIGNATURE/METADATA=PASS`, `0 ACCESS_NETWORK_STATE` |
-| Build **Debug APK** + cài chạy thật Android 17 | `~/None/active/local-fm/artifacts/build.sh debug --install` | Tự bắt ADB cổng `:5555`, `install -r`, mở `MainActivity`, xác minh `pidof` + `versionName` + `0 crash` |
+| Kiểm tra toolchain & môi trường sạch | `~/teen-repo/local-fm/artifacts/build.sh --check` | `AB_BUILD_CHECK=PASS` & `LOCALFM_CHECK=PASS` |
+| Build **Debug APK** | `~/teen-repo/local-fm/artifacts/build.sh debug` | `app/build/outputs/apk/debug/app-debug.apk`, `ZIPALIGN/SIGNATURE/METADATA=PASS`, `0 ACCESS_NETWORK_STATE` |
+| Build **Debug APK** + cài chạy thật Android 17 | `~/teen-repo/local-fm/artifacts/build.sh debug --install` | Tự bắt ADB cổng `:5555`, `install -r`, mở `MainActivity`, xác minh `pidof` + `versionName` + `0 crash` |
 | Build **Release APK** (R8 + ký v2/v3) | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/None/active/local-fm/artifacts/build.sh release` | `app/build/outputs/apk/release/app-release.apk` (v2+v3, `v1=false`, `0 ACCESS_NETWORK_STATE`) |
 | Build **Release AAB** (R8 + ký JAR) | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/None/active/local-fm/artifacts/build.sh bundle` | `app/build/outputs/bundle/release/app-release.aab` (`ZIP/AAB_STRUCTURE=PASS`, `jar verified.`) |
 | Build trọn bộ **Release APK + AAB** | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/None/active/local-fm/artifacts/build.sh all` | `ARTIFACT_VERIFY=PASS (count=2)` & `LOCALFM_BUILD=PASS mode=all` |
@@ -111,14 +111,18 @@ chmod 600 ~/.android/localfm-release.p12
 
 - **Ghi nhận kỹ thuật ELF (.so từ AAR bên thứ 3):** 3 thư viện (`libandroidx.graphics.path.so`, `libmlkit_google_ocr_pipeline.so`, `libonnxruntime4j_jni.so`) PASS chuẩn 16 KB (`0x4000`, `runpath=NONE`); riêng `libonnxruntime.so` (`onnxruntime-android:1.22.0`) có cảnh báo `RPATH/RUNPATH` từ `ab-verify-elf.sh` nhưng **đã kiểm chứng thực chiến PASS trên Android 17 (`klimt`, SDK 37, 2026-12-13 12:38 +0700)**: `ai_test` chạy mượt (`text_ok=true`, `vision_ok=true`, `768d`, `0 crash`), tự xả Native RAM khi ẩn UI (`512.5 MB → 36.4 MB`, `-92.9%`) và tự nạp lại sạch.
 
-## 7. Bản đồ neo (cập nhật 2026-12-14 02:57 +0700)
+## 7. Bản đồ neo (cập nhật 20261218T153735Z)
 
-- Realpath dự án: `/data/data/com.termux/files/home/local-fm`
-- Hồ sơ sống: `/data/data/com.termux/files/home/None/active/local-fm`
-- Script build chính: `/data/data/com.termux/files/home/None/active/local-fm/artifacts/build.sh`
+- Git root: `/data/data/com.termux/files/home/teen-repo` (`~/teen-repo`).
+- Source root và hồ sơ sống: `/data/data/com.termux/files/home/teen-repo/local-fm` (`~/teen-repo/local-fm`).
+- Hai sổ hiện hành: `local-fm/Anchor.md` và `local-fm/Progress.md` trong source root.
+- Thư mục artifacts: `~/teen-repo/local-fm/artifacts/`; script build chính: `~/teen-repo/local-fm/artifacts/build.sh`.
+- Script vận hành Termux: `~/teen-repo/local-fm/scripts/` (`start-deep-bridge.sh`, `download-model.sh`, `media-studio.sh`).
 - Package: `dev.bosz.localfm`. Manifest: `app/src/main/AndroidManifest.xml`.
-- Git source (`~/local-fm`): nhánh `main` (baseline `434884d`, chuyển build `a048a3c`, checkpoint Đợt 1+2A `eb0dc30`, checkpoint Đợt 3 `5aec7d0`, chốt Đợt 4B `e8e6bf1`, mốc B1 Release R8 chính chủ `5143476`, chốt Cụm D1 `85060a2`), sẵn sàng gắn remote cloud.
-- Git hồ sơ 2 sổ (`~/None/active/local-fm`): nhánh `main` (khởi tạo `e6c3ec8`, chỉ theo dõi `.gitignore`, `Anchor.md`, `Progress.md`; bỏ qua `artifacts/`).
+- Công cụ build ngoài Git: `~/android-build/bin/ab-build.sh`; SDK: `~/android-sdk`.
+- Backup: `~/None/backup/local-fm/<session>/`; log và tmp: `~/None/tmp/local-fm/<session>/`.
+- Legacy source `~/local-fm` được giữ nguyên, không còn là source/runtime root hiện hành. Bản sổ trùng `~/None/active/local-fm` được giữ nguyên, không còn là hồ sơ sống chính thức.
+- Git branch, HEAD và upstream được đo tại thời điểm thao tác; trạng thái chi tiết ghi trong `Progress.md`.
 
 ### SHA256 file cấu hình lõi (đo lúc cập nhật)
 
