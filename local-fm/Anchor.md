@@ -65,7 +65,7 @@ Local FM phải hướng đến năm tiêu chí:
 - **Hệ build:** Trỏ hoàn toàn sang `~/android-build/bin/ab-build.sh` (mốc `v1.4.2` @ `15a8d7c`, hồ sơ `profiles/max-latest.env`) với SDK chính thức đã vá Hybrid ARM64 tại `~/android-sdk`.
 - **Stack chuẩn:** **Gradle `9.9.3`** | **OpenJDK `21`** | **AGP `9.5.3`** (Built-in Kotlin **`2.5.0`**) | **Compose BOM `2026.12.00`** (`Material3 1.5.0`) | `compileSdk 37.2` | `targetSdk 37` | `minSdk 26` | `buildTools 37.0.0` | ABI `arm64-v8a`.
 - **Ranh giới sạch nguồn:**
-  - Script build nằm trong source tại `~/teen-repo/local-fm/artifacts/build.sh` (SHA256 `d316cbe1c2039c5a9ae7d84ce836a78de55cbaef239764fb088eebaacc63e00d`).
+  - Script build nằm trong source tại `~/teen-repo/local-fm/artifacts/build.sh` (SHA256 `769af0fbf675928d0e76027edfdcfad8ee0870ebfca980c0a8088a8113b5e073`).
   - Thư mục `~/teen-repo/local-fm/scripts/` chỉ giữ script vận hành/điều khiển app (`download-model.sh`, `media-studio.sh`, `start-deep-bridge.sh`).
   - Cấu hình Gradle nằm trong `gradle/libs.versions.toml`, `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, `gradle.properties` và `app/proguard-rules.pro`.
 
@@ -95,9 +95,9 @@ chmod 600 ~/.android/localfm-release.p12
 | Kiểm tra toolchain & môi trường sạch | `~/teen-repo/local-fm/artifacts/build.sh --check` | `AB_BUILD_CHECK=PASS` & `LOCALFM_CHECK=PASS` |
 | Build **Debug APK** | `~/teen-repo/local-fm/artifacts/build.sh debug` | `app/build/outputs/apk/debug/app-debug.apk`, `ZIPALIGN/SIGNATURE/METADATA=PASS`, `0 ACCESS_NETWORK_STATE` |
 | Build **Debug APK** + cài chạy thật Android 17 | `~/teen-repo/local-fm/artifacts/build.sh debug --install` | Tự bắt ADB cổng `:5555`, `install -r`, mở `MainActivity`, xác minh `pidof` + `versionName` + `0 crash` |
-| Build **Release APK** (R8 + ký v2/v3) | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/None/active/local-fm/artifacts/build.sh release` | `app/build/outputs/apk/release/app-release.apk` (v2+v3, `v1=false`, `0 ACCESS_NETWORK_STATE`) |
-| Build **Release AAB** (R8 + ký JAR) | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/None/active/local-fm/artifacts/build.sh bundle` | `app/build/outputs/bundle/release/app-release.aab` (`ZIP/AAB_STRUCTURE=PASS`, `jar verified.`) |
-| Build trọn bộ **Release APK + AAB** | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/None/active/local-fm/artifacts/build.sh all` | `ARTIFACT_VERIFY=PASS (count=2)` & `LOCALFM_BUILD=PASS mode=all` |
+| Build **Release APK** (R8 + ký v2/v3) | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/teen-repo/local-fm/artifacts/build.sh release` | `app/build/outputs/apk/release/app-release.apk` (v2+v3, `v1=false`, `0 ACCESS_NETWORK_STATE`) |
+| Build **Release AAB** (R8 + ký JAR) | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/teen-repo/local-fm/artifacts/build.sh bundle` | `app/build/outputs/bundle/release/app-release.aab` (`ZIP/AAB_STRUCTURE=PASS`, `jar verified.`) |
+| Build trọn bộ **Release APK + AAB** | `AB_KEYSTORE_PATH=~/.android/localfm-release.p12 AB_KEYSTORE_PASS='MK' AB_KEY_ALIAS='localfm-release' AB_KEY_PASS='MK' ~/teen-repo/local-fm/artifacts/build.sh all` | `ARTIFACT_VERIFY=PASS (count=2)` & `LOCALFM_BUILD=PASS mode=all` |
 
 - *Lưu ý cài đè:* Bản Debug và bản Release khác khóa ký — không `install -r` chéo khóa lên nhau khi chưa sao lưu dữ liệu app.
 
