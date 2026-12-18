@@ -389,3 +389,9 @@ Chỉ tạo từng hồ sơ khi đến giai đoạn tương ứng và đã xác 
 - **Giới hạn kiểm chứng:** nhánh log thất bại (in tail log) chưa được thử nghiệm; kết quả này chỉ xác nhận nhánh build thành công và log đầu ra gọn.
 - **Lỗi công cụ trong hai lượt cập nhật hồ sơ trước:** lượt đầu không khớp indentation dòng Anchor; lượt sau đặt staging trong Source root khiến Git nhận file tạm. Cả hai dừng trước bước thay thế hồ sơ; không có bằng chứng hai sổ bị ghi đè.
 
+## Checkpoint Khép hồ sơ compact log — 2026-12-18 17:19:00 UTC
+
+- **Lượt cập nhật hồ sơ:** `20261218T170446Z-1156` đã thay thế cả `Anchor.md` và `Progress.md`; hậu kiểm dừng với exit `22` vì `git diff --check` phát hiện một dòng trống thừa ở EOF của `Progress.md`. Không có rollback.
+- **Đồng bộ Cloud theo output người dùng:** push thành công trên nhánh `main`, commit `eeed44c4c3380abfdc63194d5d68f88299e780cf`; Local và origin/main được báo khớp tại thời điểm push.
+- **Khép lỗi định dạng:** checkpoint này chuẩn hóa phần cuối file, loại bỏ dòng trống thừa; kết quả chỉ được xác nhận sau hậu kiểm của phiên hiện tại.
+- **Giới hạn:** việc push trước đó không thay thế hậu kiểm Local; không suy diễn PASS cho đến khi `git diff --check` và kiểm tra trạng thái sau thay đổi đạt.
