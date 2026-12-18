@@ -65,7 +65,8 @@ Local FM phải hướng đến năm tiêu chí:
 - **Hệ build:** Trỏ hoàn toàn sang `~/android-build/bin/ab-build.sh` (mốc `v1.4.2` @ `15a8d7c`, hồ sơ `profiles/max-latest.env`) với SDK chính thức đã vá Hybrid ARM64 tại `~/android-sdk`.
 - **Stack chuẩn:** **Gradle `9.9.3`** | **OpenJDK `21`** | **AGP `9.5.3`** (Built-in Kotlin **`2.5.0`**) | **Compose BOM `2026.12.00`** (`Material3 1.5.0`) | `compileSdk 37.2` | `targetSdk 37` | `minSdk 26` | `buildTools 37.0.0` | ABI `arm64-v8a`.
 - **Ranh giới sạch nguồn:**
-  - Script build nằm trong source tại `~/teen-repo/local-fm/artifacts/build.sh` (SHA256 `769af0fbf675928d0e76027edfdcfad8ee0870ebfca980c0a8088a8113b5e073`).
+  - Script build nằm trong source tại `~/teen-repo/local-fm/artifacts/build.sh` (SHA256 `b57b2de73149073b54b584cfd0faeb8f6c63823de89131488397542e83a161cc`).
+  - Log build: khi thành công chỉ in tóm tắt, số cảnh báo và số dòng AAPT2 liên quan; khi thất bại in 100 dòng cuối Gradle log và 35 dòng cuối wrapper log. Log đầy đủ vẫn được giữ riêng.
   - Thư mục `~/teen-repo/local-fm/scripts/` chỉ giữ script vận hành/điều khiển app (`download-model.sh`, `media-studio.sh`, `start-deep-bridge.sh`).
   - Cấu hình Gradle nằm trong `gradle/libs.versions.toml`, `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, `gradle.properties` và `app/proguard-rules.pro`.
 

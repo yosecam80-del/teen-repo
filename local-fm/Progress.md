@@ -376,3 +376,16 @@ Chỉ tạo từng hồ sơ khi đến giai đoạn tương ứng và đã xác 
 - **Lịch sử:** các đường dẫn cũ trong checkpoint trước mục này là thông tin lịch sử tại thời điểm ghi, không phải hướng dẫn vận hành hiện hành.
 - **Git trạng thái trước thay đổi:** branch `main`, HEAD `129ebce388373d86f9e807295f6920c213befa31`, upstream `origin/main` @ `129ebce388373d86f9e807295f6920c213befa31`; trạng thái sạch. Kết quả sau thay đổi được xác nhận bằng log phiên `path-align-20261218T153735Z-22640`.
 - **Giới hạn:** checkpoint này chỉ xác nhận đồng nhất đường dẫn và hồ sơ; chưa xác nhận build, cài đặt hay runtime Android/DEEP.
+
+## Checkpoint Build Debug sau compact log — 2026-12-18 17:04:46 UTC
+
+- **Mục tiêu:** xác minh bản vá lọc log trong `local-fm/artifacts/build.sh` không làm thay đổi kết quả build và không làm mất log đầy đủ.
+- **Mã nguồn tại thời điểm ghi:** branch `main`, HEAD `ff680f3d3a4e91c9db0e581aade77a8efb254df0`; SHA256 build wrapper đo tại phiên ghi: `b57b2de73149073b54b584cfd0faeb8f6c63823de89131488397542e83a161cc`.
+- **Kết quả chạy Debug do người dùng cung cấp:** runner session `20261218T164943Z-24728`, build session `20261218T164944Z-24806`; runner exit `0`, thời lượng `16.66s`, đầu ra `47` dòng, không bị truncate/incomplete.
+- **Build:** `AB_BUILD=PASS`, `GRADLE_BUILD=PASS`, `BUILD_EXIT=0`, `ARTIFACT_VERIFY=PASS`, `LOCALFM_PERM_CHECK=PASS` với `0 ACCESS_NETWORK_STATE`, `LOCALFM_BUILD=PASS mode=debug`.
+- **Log:** Gradle warning `2` dòng; AAPT2 resource lookup `0` dòng. Log wrapper: `/data/data/com.termux/files/home/None/tmp/local-fm/20261218T164944Z-24806/ab-build-wrapper.log`; log Gradle: `/data/data/com.termux/files/home/None/tmp/android-build/build_20261218_234944_24838/build.log`; log runner: `/data/data/com.termux/files/home/None/tmp/local-fm/20261218T164943Z-24728/debug-build.log`.
+- **Artifact:** Debug APK `62,625,902` bytes; SHA256 `95fbe9d722dc81c9f0c6b13513326cf894b177fa341866adea6a615d6a534369`.
+- **Git sau build:** worktree `CLEAN`, HEAD không đổi theo output người dùng. Cài đặt APK và runtime Android: `NOT_RUN`.
+- **Giới hạn kiểm chứng:** nhánh log thất bại (in tail log) chưa được thử nghiệm; kết quả này chỉ xác nhận nhánh build thành công và log đầu ra gọn.
+- **Lỗi công cụ trong hai lượt cập nhật hồ sơ trước:** lượt đầu không khớp indentation dòng Anchor; lượt sau đặt staging trong Source root khiến Git nhận file tạm. Cả hai dừng trước bước thay thế hồ sơ; không có bằng chứng hai sổ bị ghi đè.
+
