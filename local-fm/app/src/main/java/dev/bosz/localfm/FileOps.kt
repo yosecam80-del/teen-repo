@@ -40,7 +40,8 @@ data class FileItem(
     val zone: MediaZone = MediaZone.LOCAL,
     val uri: Uri? = null,
     val treeUri: Uri? = null,
-    val deepPath: String? = null
+    val deepPath: String? = null,
+    val parentDocumentId: String? = null
 )
 
 enum class MediaKind { IMAGE, VIDEO, AUDIO }
@@ -324,7 +325,8 @@ object FileOps {
             lastModified = entry.lastModified,
             zone = MediaZone.TERMUX,
             uri = uri,
-            treeUri = treeUri
+            treeUri = treeUri,
+            parentDocumentId = entry.parentDocId
         )
     }
 

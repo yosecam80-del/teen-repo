@@ -639,7 +639,7 @@ object SearchEngine {
                                 if (!passesSmartConstraints(ext, se.isDir, se.size, parsed)) continue
                                 val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(termuxTreeUri, se.docId)
                                 val mime = if (se.isDir) android.provider.DocumentsContract.Document.MIME_TYPE_DIR else ""
-                                val item = SafItem(se.docId, docUri, se.name, mime, se.isDir, se.size, se.lastModified)
+                                val item = SafItem(docId = se.docId, uri = docUri, name = se.name, mimeType = mime, isDir = se.isDir, size = se.size, lastModified = se.lastModified, parentDocumentId = se.parentDocId)
                                 if (!se.isDir && (needFts || needOcr || qVec != null)) safByKey["saf:${se.docId}"] = item to se.relPath
                                 val sc = matchScoreSmart(se.name, se.normName, normalizeVietnamese(se.relPath), parsed)
                                 if (sc >= 0) {
@@ -956,7 +956,7 @@ object SearchEngine {
                                     if (!passesSmartConstraints(ext, se.isDir, se.size, parsed)) continue
                                     val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tUri, se.docId)
                                     val mime = if (se.isDir) android.provider.DocumentsContract.Document.MIME_TYPE_DIR else ""
-                                    val item = SafItem(se.docId, docUri, se.name, mime, se.isDir, se.size, se.lastModified)
+                                    val item = SafItem(docId = se.docId, uri = docUri, name = se.name, mimeType = mime, isDir = se.isDir, size = se.size, lastModified = se.lastModified, parentDocumentId = se.parentDocId)
                                     if (!se.isDir && (needFts || needOcr || qVec != null)) safByKey["saf:${se.docId}"] = item to se.relPath
                                     val sc = matchScoreSmart(se.name, se.normName, normalizeVietnamese(se.relPath), parsed)
                                     if (sc >= 0) combined["saf:${se.docId}"] = SearchHit.Saf(tUri, item, se.relPath, sc + 100)
@@ -1400,7 +1400,7 @@ object SearchEngine {
                                 if (!passesSmartConstraints(ext, se.isDir, se.size, parsed)) continue
                                 val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(termuxTreeUri, se.docId)
                                 val mime = if (se.isDir) android.provider.DocumentsContract.Document.MIME_TYPE_DIR else ""
-                                val item = SafItem(se.docId, docUri, se.name, mime, se.isDir, se.size, se.lastModified)
+                                val item = SafItem(docId = se.docId, uri = docUri, name = se.name, mimeType = mime, isDir = se.isDir, size = se.size, lastModified = se.lastModified, parentDocumentId = se.parentDocId)
                                 val sc = matchScoreSmart(se.name, se.normName, normalizeVietnamese(se.relPath), parsed)
                                 if (sc >= 0) hitMap[se.docId] = SearchHit.Saf(termuxTreeUri, item, se.relPath, sc + 100)
                                 if (!se.isDir && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {

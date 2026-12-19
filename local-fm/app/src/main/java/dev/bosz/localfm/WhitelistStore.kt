@@ -73,7 +73,8 @@ object WhitelistStore {
                                         mimeType = it.optString("mimeType", "application/octet-stream"),
                                         isDir = it.optBoolean("isDir", false),
                                         size = it.optLong("size", 0L),
-                                        lastModified = it.optLong("lastModified", 0L)
+                                        lastModified = it.optLong("lastModified", 0L),
+                                        parentDocumentId = it.optString("parentDocumentId", "").takeIf { parent -> parent.isNotEmpty() }
                                     )
                                 )
                             )
@@ -141,6 +142,7 @@ object WhitelistStore {
                         o.put("isDir", item.item.isDir)
                         o.put("size", item.item.size)
                         o.put("lastModified", item.item.lastModified)
+                        item.item.parentDocumentId?.let { o.put("parentDocumentId", it) }
                     }
                     is WhitelistItem.Deep -> {
                         o.put("type", "deep")

@@ -119,7 +119,7 @@ sealed class WebSession {
         override val title: String = entryName
     ) : WebSession() {
         override val subtitle: String get() = "Termux ~/ • ${parentDocId ?: entryName}"
-        fun entryDocSource(): DocSource = DocSource.Saf(entryUri, entryName, 0L, forceTextEditor = true)
+        fun entryDocSource(): DocSource = DocSource.Saf(entryUri, entryName, 0L, forceTextEditor = true, parentDocumentId = parentDocId)
     }
 
     data class DeepDir(

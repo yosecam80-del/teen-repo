@@ -102,7 +102,8 @@ sealed class DocSource {
         val uri: Uri,
         val name: String,
         val size: Long,
-        override val forceTextEditor: Boolean = false
+        override val forceTextEditor: Boolean = false,
+        val parentDocumentId: String? = null
     ) : DocSource() {
         override val displayName: String get() = name
         override val subtitle: String get() = "Termux ~/ • $name"

@@ -808,7 +808,8 @@ fun LocalFmApp(
                         mimeType = DocumentsContract.Document.MIME_TYPE_DIR.takeIf { item.isDir } ?: "application/octet-stream",
                         isDir = item.isDir,
                         size = item.size,
-                        lastModified = item.lastModified
+                        lastModified = item.lastModified,
+                        parentDocumentId = item.parentDocumentId
                     )
                 )
             } else null
@@ -837,7 +838,8 @@ fun LocalFmApp(
                         mimeType = DocumentsContract.Document.MIME_TYPE_DIR.takeIf { item.isDir } ?: "application/octet-stream",
                         isDir = item.isDir,
                         size = item.size,
-                        lastModified = item.lastModified
+                        lastModified = item.lastModified,
+                        parentDocumentId = item.parentDocumentId
                     )
                 )
             } else null
@@ -869,7 +871,7 @@ fun LocalFmApp(
         val locals = items.filter { it.zone == MediaZone.LOCAL }.map { it.file }
         val safs = items.filter { it.zone == MediaZone.TERMUX }.mapNotNull { it.uri?.let { u ->
             val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: it.path
-            SafItem(docId, u, it.name, "application/octet-stream", it.isDir, it.size, it.lastModified)
+            SafItem(docId, u, it.name, "application/octet-stream", it.isDir, it.size, it.lastModified, parentDocumentId = it.parentDocumentId)
         }}
         val deeps = items.filter { it.zone == MediaZone.DEEP }.map {
             DeepItem(it.path, it.name, it.isDir, it.size, it.lastModified, canRead = true, canWrite = true)
@@ -956,11 +958,11 @@ fun LocalFmApp(
                     return
                 }
                 is DocSource.Saf -> {
-                    val docId = runCatching {
-                        android.provider.DocumentsContract.getDocumentId(src.uri)
-                    }.getOrNull()
-                    val parentDocId = docId?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
-                        ?: termuxPasteDest?.docId
+                    val parentDocId = src.parentDocumentId
+                    if (parentDocId.isNullOrEmpty()) {
+                        statusText = "Không thể mở HTML SAF: thiếu parentDocumentId"
+                        return
+                    }
                     webSession = WebSession.SafProject(
                         treeUri = activeTermuxTreeUri,
                         entryUri = src.uri,
@@ -2315,7 +2317,7 @@ fun LocalFmApp(
                 } else {
                     val u = item.uri
                     if (u != null) {
-                        docSession = DocSource.Saf(u, item.name, item.size, forceTextEditor = forceTxt)
+                        docSession = DocSource.Saf(u, item.name, item.size, forceTextEditor = forceTxt, parentDocumentId = item.parentDocumentId)
                     } else {
                         statusText = "Không mở được tài liệu ${item.zone.label}"
                     }
@@ -2459,7 +2461,7 @@ fun LocalFmApp(
                             statusText = "Lỗi đổi tên: thiếu URI Termux"
                         } else {
                             val docId = runCatching { DocumentsContract.getDocumentId(u) }.getOrNull() ?: item.path
-                            val safObj = SafItem(docId, u, item.name, "application/octet-stream", item.isDir, item.size, item.lastModified)
+                            val safObj = SafItem(docId, u, item.name, "application/octet-stream", item.isDir, item.size, item.lastModified, parentDocumentId = item.parentDocumentId)
                             BgRunner.run({ TermuxSafOps.renameItem(context, safObj, newName) }) { res ->
                                 statusText = res.fold(
                                     onSuccess = { "Đã đổi tên -> $newName" },

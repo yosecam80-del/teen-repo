@@ -216,7 +216,7 @@ fun SearchScreen(
             when (h) {
                 is SearchHit.Local -> mediaItems.add(h.item)
                 is SearchHit.Saf -> {
-                    mediaItems.add(FileItem(File("/termux/${h.name}"), h.name, h.item.docId, false, h.size, h.lastModified))
+                    mediaItems.add(FileItem(File("/termux/${h.name}"), h.name, h.item.docId, false, h.size, h.lastModified, parentDocumentId = h.item.parentDocumentId))
                     uriMap[h.item.docId] = h.item.uri
                 }
                 is SearchHit.Deep -> {
@@ -260,7 +260,7 @@ fun SearchScreen(
                     if (kind != null) {
                         openUnifiedMedia(hit, kind)
                     } else if (DocumentStudio.isDocument(hit.name)) {
-                        onOpenDocument(DocSource.Saf(hit.item.uri, hit.name, hit.size))
+                        onOpenDocument(DocSource.Saf(hit.item.uri, hit.name, hit.size, parentDocumentId = hit.item.parentDocumentId))
                     } else {
                         onStatus("Tệp Termux: ${hit.name} (${FileOps.formatSize(hit.size)}) — nhấn giữ để + Rổ trắng hoặc Chép")
                     }

@@ -777,13 +777,13 @@ fun TermuxSafBrowser(
             val fileItems = sameKind.map { s ->
                 val f = File("/termux/${s.docId}")
                 uriMap[f.path] = s.uri
-                FileItem(f, s.name, f.path, false, s.size, s.lastModified)
+                FileItem(f, s.name, f.path, false, s.size, s.lastModified, parentDocumentId = s.parentDocumentId)
             }
             val initIdx = sameKind.indexOfFirst { it.docId == item.docId }.coerceAtLeast(0)
             onOpenMediaSession(MediaViewerSession(kind, fileItems, initIdx, uriMap))
         } else if (DocumentStudio.isDocument(item.name) || TermuxSafOps.isLikelyText(item.name)) {
             val isDoc = DocumentStudio.isDocument(item.name)
-            onOpenDocument(DocSource.Saf(item.uri, item.name, item.size, forceTextEditor = !isDoc))
+            onOpenDocument(DocSource.Saf(item.uri, item.name, item.size, forceTextEditor = !isDoc, parentDocumentId = item.parentDocumentId))
         } else {
             actionItem = item
         }
@@ -1256,7 +1256,7 @@ fun TermuxSafBrowser(
                         val isDoc = DocumentStudio.isDocument(target.name)
                         SafDialogBtn(if (isDoc) "Mở xem / Sửa tài liệu" else "Mở bằng Trình soạn thảo chữ", SafAccent) {
                             actionItem = null
-                            onOpenDocument(DocSource.Saf(target.uri, target.name, target.size, forceTextEditor = !isDoc))
+                            onOpenDocument(DocSource.Saf(target.uri, target.name, target.size, forceTextEditor = !isDoc, parentDocumentId = target.parentDocumentId))
                         }
                     }
                     if (!target.isDir && FileOps.mediaKindOf(File(target.name)) != null) {
