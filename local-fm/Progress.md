@@ -109,11 +109,14 @@
 
 ## 1. Trạng thái hiện tại
 
-- Trạng thái kế hoạch: **ĐANG TRIỂN KHAI CHẶNG D (D1 `85060a2` PASS + `~/ui-auto/` v2 `cd02e08` PASS 6 tiêu chí — hoàn tất Pha A Cụm D2 để trình bản vá D2-1)**.
-- Phạm vi: kiểm toán toàn diện Local FM, bao gồm toàn bộ tính năng và ba vùng dữ liệu `LOCAL`, `TERMUX`, `DEEP`.
-- AI nằm trong phạm vi kiểm toán; các chức năng quản lý tệp cốt lõi phải hoạt động độc lập với AI.
-- Ưu tiên tối đa tốc độ xử lý và độ phản hồi, nhưng không đánh đổi độ chính xác, tính thông minh, độ mượt, chất lượng giao diện, độ tin cậy hoặc an toàn.
-- Chưa có kết quả kiểm thử, số đo hiệu năng, phát hiện lỗi hoặc sửa đổi mã nguồn nào được xác nhận bởi kế hoạch này.
+- Trạng thái kế hoạch: **ĐANG TRIỂN KHAI CHẶNG D — D2-1B.1 đã có trong source Cloud `main @ 596e23d`; D2-1B.2 chưa hoàn tất.**
+- Phạm vi: kiểm toán toàn diện Local FM, bao gồm `LOCAL`, `TERMUX`, `DEEP`; AI tiếp tục là phạm vi riêng, không phải điều kiện để chức năng quản lý tệp cốt lõi hoạt động.
+- **D2-1A — hợp đồng định danh SAF:** đã chốt tách document identity `(providerAuthority, documentId)`, access scope `treeUri` và occurrence `(treeUri, parentDocumentId, documentId)`. Quyết định kiến trúc nằm trong `Anchor.md`.
+- **D2-1B.1 — truyền parentDocumentId:** source Cloud đã ghi nhận tại commit `596e23dd68ff7dc6092af8b2f4a396f8592ef68d` trên `main`; thay đổi 8 file, tập trung truyền `parentDocumentId` qua `FileItem`, `DocSource.Saf`, các luồng SAF/Search/Document/Web và dữ liệu Whitelist. Nhánh mở HTML SAF dùng parent ID tường minh, fail-closed khi thiếu parent.
+- **D2-1B.2 — còn tồn tại trong source tại baseline trên:** cache `FolderMetaCache` vẫn khóa theo `docId`; snapshot SAF vẫn duyệt/đánh dấu visited theo `docId`; CUT vẫn gọi xóa document thay vì gỡ occurrence; kiểm tra ancestry SAF→SAF còn dựa vào tiền tố chuỗi `docId`; kết quả xóa và clipboard pruning vẫn dùng `deletedSafIds` theo `docId`. Chưa được tính là đã xử lý.
+- **Local hậu kiểm sau sự cố lệnh:** phiên `20261219T062026Z-postfail`, branch `main`, HEAD và `origin/main` cùng `596e23dd68ff7dc6092af8b2f4a396f8592ef68d`, Git `CLEAN`; bảy file trọng tâm đã được đo SHA256 và ghi trong output người dùng.
+- **Giới hạn kiểm chứng:** hậu kiểm trên chỉ xác nhận baseline Git và file; không phải bằng chứng build, cài đặt hoặc runtime. Build, cài app và kiểm thử runtime cho D2-1B: **NOT_RUN / UNKNOWN**.
+- Ưu tiên: đúng định danh, toàn vẹn dữ liệu và an toàn trước tối ưu hiệu năng; không suy diễn PASS khi chưa có bằng chứng.
 
 ## 2. Sáu trụ cột đánh giá
 
@@ -360,11 +363,11 @@ Chỉ tạo từng hồ sơ khi đến giai đoạn tương ứng và đã xác 
 
 ## 9. Trạng thái tiếp theo
 
-- Công việc hiện tại: đồng nhất đường dẫn source, build wrapper, DeepBridge và hồ sơ sống sau migration.
-- Checkpoint path alignment được ghi tại mục 0E bên dưới.
-- Bước kế tiếp: chạy `~/teen-repo/local-fm/artifacts/build.sh --check` sau khi checkpoint path alignment được xác minh PASS.
-- Chưa được phép tự build, cài app, cấp quyền mới hoặc thực hiện thao tác phá hủy nếu chưa có duyệt riêng.
-
+- Công việc hiện tại: hoàn tất D2-1B theo hợp đồng SAF đã chốt trong `Anchor.md`.
+- Đã có: D2-1A chốt kiến trúc định danh; D2-1B.1 truyền `parentDocumentId` trong source Cloud tại `596e23dd68ff7dc6092af8b2f4a396f8592ef68d`.
+- Còn lại: D2-1B.2 — scope cache/snapshot theo `treeUri`, định danh occurrence theo parent + document, sửa traversal/visited, chuyển CUT sang remove occurrence chính xác, sửa ancestry SAF bằng provider traversal, và prune clipboard theo occurrence.
+- Bước tiếp theo: re-fetch source Cloud và đối chiếu Local đúng baseline trước khi trình bản vá D2-1B.2; không dựa vào suy luận từ `docId` như đường dẫn.
+- Chưa có bằng chứng build hoặc runtime cho D2-1B.1/1B.2 trong checkpoint này. Không tự build, cài app, cấp quyền mới hoặc thực hiện thao tác phá hủy nếu chưa có duyệt riêng.
 
 ## 0E. Checkpoint Migration & Path Alignment (20261218T153735Z)
 
@@ -406,3 +409,13 @@ Chỉ tạo từng hồ sơ khi đến giai đoạn tương ứng và đã xác 
 - Lệnh hiện tại chỉ ghi hợp đồng vào `Anchor.md` và checkpoint vào `Progress.md`; backup, snapshot, diff, hash và Git state được giữ theo session.
 - Trạng thái sau lệnh phải được xác định bằng hậu kiểm động; nếu bất kỳ bước nào lỗi thì dừng, giữ nguyên bằng chứng và không rollback.
 - Bước tiếp theo sau khi checkpoint này PASS: D2-1B — triển khai model SAF cốt lõi và các luồng cache/clipboard/transfer; trước khi vá phải re-fetch đúng source Cloud và đối chiếu Local baseline.
+
+## D2-1B.1 — Checkpoint source SAF và baseline Local (2026-12-19)
+
+- **Cloud:** branch `main`, HEAD `596e23dd68ff7dc6092af8b2f4a396f8592ef68d`; `Anchor.md` blob `9a01b555f97116601a4c053ab1760016294b479a`; `Progress.md` trước checkpoint blob `5acd0d669465be5b1f7c1b5c2ffda5780c128992`.
+- **Commit source:** `596e23dd68ff7dc6092af8b2f4a396f8592ef68d` (`giit push: sync local state (main)`), thay đổi 8 file: `DocumentStudioUi.kt`, `FileBrowserUi.kt`, `FileOps.kt`, `SearchEngine.kt`, `SearchUi.kt`, `TermuxSafOps.kt`, `WebRunnerUi.kt`, `WhitelistStore.kt`.
+- **Nội dung đã có:** bổ sung/truyền `parentDocumentId` qua các mô hình và luồng SAF; Search/Media/Document/Web nhận parent ID từ nguồn; HTML SAF không còn tự suy ra parent bằng `substringBeforeLast('/')` mà yêu cầu parent ID rõ ràng; Whitelist lưu và đọc lại `parentDocumentId`.
+- **Phần chưa hoàn tất:** `FolderMetaCache` còn khóa theo `docId`; `rebuildFromSafEntries` chưa nhận scope; `scanSafSnapshot` dùng visited theo `docId`; CUT vẫn gọi `deleteItem`/`deleteDocument`; SAF→SAF còn so sánh tiền tố `docId` và suy parent từ chuỗi; `TransferSummary.deletedSafIds` và clipboard pruning còn dùng `docId`. Xóa chủ động của người dùng vẫn phải giữ semantics `deleteDocument`, không nhập nhằng với CUT/remove occurrence.
+- **Local sau lỗi sinh lệnh trước:** hậu kiểm session `20261219T062026Z-postfail` exit `0`; branch `main`, Local HEAD = remote HEAD = `596e23dd68ff7dc6092af8b2f4a396f8592ef68d`; Git `CLEAN`. Không có bằng chứng source bị lệnh lỗi trước sửa đổi.
+- **Kiểm chứng:** chỉ xác nhận source baseline và trạng thái Git; chưa build, chưa cài app, chưa kiểm thử runtime hoặc dữ liệu SAF thực tế. Các trạng thái này vẫn `NOT_RUN`.
+- **Điểm tiếp tục:** D2-1B.2 — hoàn thiện scope/document/occurrence identity, cache, snapshot, CUT/remove occurrence, ancestry traversal và clipboard pruning; giữ nguyên luồng xóa chủ động riêng.
