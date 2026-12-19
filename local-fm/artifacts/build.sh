@@ -97,7 +97,7 @@ fi
 [ -n "$BT_VERSION" ] || die "Không tìm thấy Android Build-tools."
 
 if [ "$PLATFORM_API" = "auto" ]; then
-  PLATFORM_DIR="$(latest_dir "$SDK_ROOT/platforms" -name ndroid-*\)"
+  PLATFORM_DIR="$(latest_dir "$SDK_ROOT/platforms" -name "android-*")"
   PLATFORM_API="${PLATFORM_DIR#android-}"
 else
   PLATFORM_DIR="android-$PLATFORM_API"
