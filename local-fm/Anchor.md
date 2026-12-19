@@ -227,6 +227,29 @@ Các thư viện được sử dụng theo miền chức năng: giao diện, vò
 
 Phiên bản thư viện cụ thể được quản lý tại `gradle/libs.versions.toml`; cấu hình ứng dụng và Android nằm trong các tệp Gradle và Android Manifest.
 
+### 11.1. Build orchestration
+
+`local-fm/artifacts/build.sh` là điểm vào điều phối build độc lập của Local FM. Script tự chứa logic kiểm tra môi trường, gọi Gradle và hậu kiểm artifact; không phụ thuộc các script hoặc profile runtime cũ trong `~/android-build/`.
+
+Script sử dụng toolchain đã được cài sẵn trên Termux, gồm Bash, Java, Gradle, Android SDK và Android Build-tools. Mặc định Java là Java 21 tại `$PREFIX/lib/jvm/java-21-openjdk`, Gradle tại `$PREFIX/bin/gradle` và SDK tại `$HOME/android-sdk`. Các đường dẫn có thể được ghi đè bằng `LOCALFM_JAVA_HOME`, `LOCALFM_GRADLE_BIN` và `LOCALFM_SDK_ROOT`. Build-tools và Android platform được tự chọn phiên bản mới nhất khi không chỉ định `LOCALFM_BUILD_TOOLS_VERSION` hoặc `LOCALFM_PLATFORM_API`.
+
+Trước khi build, script kiểm tra toolchain, Android platform, `android.jar` và các executable Build-tools cần thiết; các binary `aapt`, `aapt2`, `aidl` và `zipalign` phải là ELF ARM64. Script thiết lập Java/Android SDK environment và truyền đường dẫn AAPT2 tường minh cho Gradle.
+
+Các chế độ build được hỗ trợ:
+
+- `debug`: chạy `:app:assembleDebug`, sau đó hậu kiểm APK.
+- `release`: chạy `:app:assembleRelease`, sau đó hậu kiểm APK.
+- `bundle`: chạy `:app:bundleRelease`, sau đó hậu kiểm AAB.
+- `all`: tạo cả release APK và release AAB.
+
+Tùy chọn `--check` chỉ kiểm tra toolchain mà không chạy build. Tùy chọn `--install` yêu cầu ADB device khả dụng, cài APK, mở ứng dụng và kiểm tra PID cùng crash log. Các đối số sau `--` được chuyển tiếp cho Gradle.
+
+Với build release, khi `AB_KEYSTORE_PATH` chưa được thiết lập, script có thể nạp cấu hình signing từ `~/.android/localfm-release.env`. Giá trị bí mật không được in ra log.
+
+Hậu kiểm APK gồm ZIP alignment, chữ ký, permission và metadata badging. Hậu kiểm AAB gồm tính toàn vẹn ZIP, các entry cấu trúc bắt buộc, DEX và chữ ký. Các bước cài đặt/chạy ứng dụng chỉ thực hiện khi có `--install`.
+
+Log và dữ liệu chẩn đoán của mỗi lần build được lưu theo session tại `~/None/tmp/local-fm/<session>/`. Script không tự cài hoặc nâng cấp toolchain; môi trường Java, Gradle, Android SDK và Build-tools phải tồn tại trước khi chạy.
+
 ## 12. Phân biệt thiết kế và hiện thực
 
 Các mô hình miền trong tài liệu này mô tả kiến trúc đích và ngữ nghĩa dữ liệu.
