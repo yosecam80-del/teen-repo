@@ -179,6 +179,7 @@ GRADLE_ARGS=(
   "${EXTRA_ARGS[@]}"
 )
 
+cd -- "$PROJ_DIR"
 "$GRADLE_BIN" --version > "$RUN_DIR/gradle-version.log" 2>&1
 
 "$GRADLE_BIN" \
@@ -187,12 +188,13 @@ GRADLE_ARGS=(
   > "$GRADLE_LOG" 2>&1 &
 GRADLE_PID=$!
 
+BUILD_START_EPOCH="$(date +%s)"
 LAST_HEARTBEAT=0
 while kill -0 "$GRADLE_PID" 2>/dev/null; do
   NOW="$(date +%s)"
   if (( NOW - LAST_HEARTBEAT >= 30 )); then
     printf '[BUILD] Gradle vẫn đang chạy; PID=%s; elapsed=%ss\n' \
-      "$GRADLE_PID" "$NOW"
+      "$GRADLE_PID" "$((NOW - BUILD_START_EPOCH))"
     LAST_HEARTBEAT="$NOW"
   fi
   sleep 5
