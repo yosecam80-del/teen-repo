@@ -30,9 +30,10 @@ is_arm64_elf() {
 }
 
 latest_dir() {
-  local root="$1" pattern="$2"
+  local root="$1"
+  shift
   [ -d "$root" ] || return 1
-  find "$root" -mindepth 1 -maxdepth 1 -type d $pattern \
+  find "$root" -mindepth 1 -maxdepth 1 -type d "$@" \
     -exec basename {} \; 2>/dev/null | sort -V | tail -n 1
 }
 
@@ -91,12 +92,12 @@ BT_VERSION="${LOCALFM_BUILD_TOOLS_VERSION:-auto}"
 PLATFORM_API="${LOCALFM_PLATFORM_API:-auto}"
 
 if [ "$BT_VERSION" = "auto" ]; then
-  BT_VERSION="$(latest_dir "$SDK_ROOT/build-tools" '')"
+  BT_VERSION="$(latest_dir "$SDK_ROOT/build-tools")"
 fi
 [ -n "$BT_VERSION" ] || die "Không tìm thấy Android Build-tools."
 
 if [ "$PLATFORM_API" = "auto" ]; then
-  PLATFORM_DIR="$(latest_dir "$SDK_ROOT/platforms" "-name 'android-*'")"
+  PLATFORM_DIR="$(latest_dir "$SDK_ROOT/platforms" -name ndroid-*\)"
   PLATFORM_API="${PLATFORM_DIR#android-}"
 else
   PLATFORM_DIR="android-$PLATFORM_API"
