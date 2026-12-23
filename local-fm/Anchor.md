@@ -493,3 +493,19 @@ Các bằng chứng source đã đối chiếu tại snapshot Cloud `main` trong
 Mọi kết luận implementation hoặc runtime phải được cập nhật bằng source snapshot và output thực tế. Khi chưa có bằng chứng, ghi UNKNOWN/chưa nghiệm thu.
 
 <!-- BOSZ-UIUX-18PAGES:END -->
+
+
+## 14. Quyết định sửa Per-zone Media scanner — 2026-12-23
+
+Bosz đã duyệt điều chỉnh scanner TERMUX/DEEP sau khi Media chỉ hiện được LOCAL và hai vùng còn lại quét rồi báo lỗi.
+
+Quyết định triển khai:
+- Scanner Media chuyên biệt theo `MediaCategory`; chỉ giữ tệp phù hợp danh mục trong snapshot Media.
+- Duyệt cây theo từng thư mục, phát kết quả từng đợt để UI có thể hiển thị trước khi toàn bộ cây hoàn tất.
+- Lỗi một nhánh, timeout tổng hoặc giới hạn duyệt không được xóa kết quả đã tìm được.
+- Cache hoàn chỉnh gắn với SAF tree URI + category; DEEP gắn với hai root + category. Refresh chủ động vô hiệu cache.
+- Lời gọi SAF/Binder chạy qua pool hữu hạn, timeout từng lượt và giới hạn worker bị kẹt. Timeout phía gọi không được xem là bảo đảm hủy được một giao dịch Binder/provider đang chạy.
+- Bảo toàn SAF document ID, parent occurrence, tree URI, DEEP path và URI map của Viewer nội bộ.
+- Không thay `TermuxSafOps`, `DeepBridge` protocol, transfer semantics, Manifest, Gradle, signing, toolchain hoặc `artifacts/build.sh`.
+- Nghiệm thu phải dựa trên Release build/install và kiểm tra thực tế ảnh ở TERMUX/DEEP; source mutation hoặc app launch không tự chứng minh mọi nhánh dữ liệu đã hoàn tất.
+

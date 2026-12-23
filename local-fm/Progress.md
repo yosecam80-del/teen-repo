@@ -490,3 +490,18 @@ Ràng buộc:
 - Visual acceptance của ba trang Media: CHỜ Bosz kiểm tra giao diện và luồng mở media trên thiết bị.
 - Chưa tuyên bố Stage 3 PASS chỉ dựa trên compile hoặc app launch.
 
+## 18. Per-zone Media scanner correction — 20261223T141215Z-22113
+
+- Cloud baseline: `main @ 613b5f49e00b266f4afb7d825b7ca301d0d1e283`.
+- Anchor baseline blob: `9ebe4b048f9e1c1ce0266575d34c114cba12145d`.
+- Progress baseline blob: `eb21d85c3b0a46cb520d8af01ef18a0e637b17d6`.
+- Phạm vi source: `StorageAnalyzerEngine.kt`, `FileBrowserUi.kt`, `MediaGridUi.kt`.
+- Quyết định kiến trúc đã neo tại mục 14 của Anchor.
+- Source mutation: PASS theo kết quả patcher.
+- Release build/install: **FAIL**, exit `1`.
+- Release APK SHA-256: `ea028c928d4ddaa772006503b7b5d05bb9730222c9c65aa3d4230c7e4e2de556`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261223T141215Z-22113/release-install.log`.
+- APK backup trước build: `xem output Setup`.
+- `artifacts/build.sh` được giữ nguyên; Cloud blob baseline: `381070c7f407b321140d9e5dc6adb5f6e534c132`.
+- Visual/runtime acceptance của ảnh TERMUX và DEEP: UNKNOWN, chờ kiểm tra trực tiếp trên thiết bị.
+

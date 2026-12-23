@@ -157,6 +157,7 @@ fun LocalFmApp(
     var mediaZonePicker by remember { mutableStateOf<MediaZone?>(null) }
     var categoryLoading by remember { mutableStateOf(false) }
     var categoryError by remember { mutableStateOf<String?>(null) }
+    var categoryNotice by remember { mutableStateOf<String?>(null) }
 
     var actionItem by remember { mutableStateOf<FileItem?>(null) }
     var actionSourceSide by remember { mutableStateOf<Int?>(null) }
@@ -440,84 +441,131 @@ fun LocalFmApp(
         categoryLoading = true
         categoryItems = emptyList()
         categoryError = null
+        categoryNotice = "Đang chuẩn bị quét ${cat.label} • ${zone.label}..."
 
-        if (!silent) statusText = "Đang quét ${cat.label} • ${zone.label}..."
+        if (!silent) statusText = categoryNotice ?: "Đang quét..."
         val t0 = System.currentTimeMillis()
+        val mainHandler = Handler(Looper.getMainLooper())
+
+        fun formatNotice(progress: MediaScanProgress): String? {
+            if (progress.complete) return null
+            val phase = if (progress.reason == null) "Đang quét" else "Quét chưa đầy đủ"
+            val failures = if (progress.failedDirectories > 0) {
+                " • ${progress.failedDirectories} nhánh lỗi"
+            } else ""
+            val reason = progress.reason?.let { " • $it" } ?: ""
+            val suffix = if (progress.reason != null) {
+                " • Kết quả đã tìm được vẫn được giữ."
+            } else ""
+            return "$phase • ${progress.matchedFiles} tệp • " +
+                "${progress.visitedDirectories} thư mục$failures$reason$suffix"
+        }
+
+        fun publishPartial(
+            saf: List<SafCachedEntry>,
+            deep: List<DeepCachedEntry>,
+            tree: Uri?,
+            progress: MediaScanProgress
+        ) {
+            val partial = FileOps.mergeCategoryZones(
+                context = context,
+                root = root,
+                category = cat,
+                sortOrder = sortOrder,
+                showHidden = showHidden,
+                zone = zone,
+                local = emptyList(),
+                saf = saf,
+                deep = deep,
+                termuxTreeUri = tree
+            )
+            val notice = formatNotice(progress)
+            mainHandler.post {
+                if (catSeq.get() != token) return@post
+                categoryItems = partial
+                categoryNotice = notice
+                if (notice != null) statusText = notice
+            }
+        }
 
         BgRunner.run({
             runCatching {
-                val local = if (zone == MediaZone.LOCAL) {
-                    FileOps.scanCategory(context, root, cat, sortOrder, showHidden)
-                } else {
-                    emptyList()
-                }
-
-                val saf: List<SafCachedEntry>
-                val deep: List<DeepCachedEntry>
-
                 when (zone) {
                     MediaZone.LOCAL -> {
-                        saf = emptyList()
-                        deep = emptyList()
+                        FileOps.scanCategory(context, root, cat, sortOrder, showHidden) to null
                     }
 
                     MediaZone.TERMUX -> {
                         val tree = termuxTreeUri
                             ?: error("Chưa cấp quyền SAF tree cho TERMUX")
 
-                        val (scanned, complete) =
-                            UnifiedIndexSync.scanSafSnapshot(context, tree)
+                        val scan = UnifiedIndexSync.scanSafMediaSnapshot(
+                            context = context,
+                            treeUri = tree,
+                            category = cat,
+                            shouldStop = { catSeq.get() != token },
+                            onPartial = { entries, progress ->
+                                publishPartial(entries, emptyList(), tree, progress)
+                            }
+                        )
 
-                        check(complete) {
-                            "SAF scan chưa hoàn chỉnh: provider lỗi, quá thời gian hoặc vượt giới hạn. Hãy kiểm tra quyền rồi làm mới."
-                        }
-
-                        saf = scanned
-                        deep = emptyList()
+                        val list = FileOps.mergeCategoryZones(
+                            context = context,
+                            root = root,
+                            category = cat,
+                            sortOrder = sortOrder,
+                            showHidden = showHidden,
+                            zone = zone,
+                            local = emptyList(),
+                            saf = scan.entries,
+                            deep = emptyList(),
+                            termuxTreeUri = tree
+                        )
+                        list to formatNotice(scan.progress)
                     }
 
                     MediaZone.DEEP -> {
-                        check(deepConnected) {
-                            "Deep Bridge chưa kết nối"
-                        }
+                        check(deepConnected) { "Deep Bridge chưa kết nối" }
 
-                        val (scanned, complete) =
-                            UnifiedIndexSync.scanDeepSnapshot()
+                        val scan = UnifiedIndexSync.scanDeepMediaSnapshot(
+                            category = cat,
+                            shouldStop = { catSeq.get() != token },
+                            onPartial = { entries, progress ->
+                                publishPartial(emptyList(), entries, null, progress)
+                            }
+                        )
 
-                        check(complete) {
-                            "DEEP scan chưa hoàn chỉnh: bridge lỗi, quá thời gian hoặc vượt giới hạn. Hãy kiểm tra bridge rồi làm mới."
-                        }
-
-                        saf = emptyList()
-                        deep = scanned
+                        val list = FileOps.mergeCategoryZones(
+                            context = context,
+                            root = root,
+                            category = cat,
+                            sortOrder = sortOrder,
+                            showHidden = showHidden,
+                            zone = zone,
+                            local = emptyList(),
+                            saf = emptyList(),
+                            deep = scan.entries,
+                            termuxTreeUri = null
+                        )
+                        list to formatNotice(scan.progress)
                     }
                 }
-
-                FileOps.mergeCategoryZones(
-                    context = context,
-                    root = root,
-                    category = cat,
-                    sortOrder = sortOrder,
-                    showHidden = showHidden,
-                    zone = zone,
-                    local = local,
-                    saf = saf,
-                    deep = deep,
-                    termuxTreeUri = termuxTreeUri
-                )
             }
         }) { result ->
             if (catSeq.get() != token) return@run
 
             val elapsed = System.currentTimeMillis() - t0
             result.fold(
-                onSuccess = { list ->
+                onSuccess = { (list, notice) ->
                     categoryItems = list
                     categoryError = null
-                    statusText = "${cat.label} • ${zone.label}: ${list.size} mục • ${elapsed} ms"
+                    categoryNotice = notice
+                    statusText = notice
+                        ?: "${cat.label} • ${zone.label}: ${list.size} mục • ${elapsed} ms"
                 },
                 onFailure = { error ->
                     categoryItems = emptyList()
+                    categoryNotice = null
                     categoryError = error.message
                         ?: "Không thể đọc Media từ ${zone.label}"
                     statusText = "Media ${zone.label}: ${categoryError}"
@@ -533,6 +581,7 @@ fun LocalFmApp(
         FileOps.invalidateMtimeCache()
         TermuxSafOps.invalidateMtimeCache()
         DeepDirListCache.invalidateAll()
+        UnifiedIndexSync.invalidateMediaScanCache()
         FolderMetaCache.invalidateAll()
         metaVersion++
         when (mode) {
@@ -2089,6 +2138,7 @@ fun LocalFmApp(
                     items = categoryItems,
                     loading = categoryLoading,
                     error = categoryError,
+                    notice = categoryNotice,
                     rootPath = when (activeMediaZone) {
                         MediaZone.LOCAL -> root.path
                         MediaZone.TERMUX -> "~"
@@ -2106,6 +2156,7 @@ fun LocalFmApp(
                     },
                     onRefresh = {
                         FileOps.invalidateCategoryCache()
+                        UnifiedIndexSync.invalidateMediaScanCache()
                         activeCategory?.let { loadCategory(it, activeMediaZone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
                     },
                     onPinchZoom = { applyPinchZoom(it) },

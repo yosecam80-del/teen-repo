@@ -17,6 +17,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 
 data class SafCachedEntry(
@@ -38,6 +44,19 @@ data class DeepCachedEntry(
     val size: Long,
     val lastModified: Long,
     val normName: String = SearchEngine.normalizeVietnamese(name)
+)
+
+data class MediaScanProgress(
+    val visitedDirectories: Int,
+    val matchedFiles: Int,
+    val failedDirectories: Int,
+    val complete: Boolean,
+    val reason: String? = null
+)
+
+data class MediaScanResult<T>(
+    val entries: List<T>,
+    val progress: MediaScanProgress
 )
 
 data class SyncReport(
@@ -411,6 +430,368 @@ object UnifiedIndexSync {
 
         return out to (successfulRoots.containsAll(roots) && !truncated && !failed)
     }
+
+
+    private const val MEDIA_SCAN_CACHE_TTL_MS = 45_000L
+    private const val MEDIA_SCAN_TIMEOUT_MS = 18_000L
+    private const val MEDIA_SCAN_CALL_TIMEOUT_MS = 3_000L
+    private const val MEDIA_SCAN_MAX_DIRS = 10_000
+    private const val MEDIA_SCAN_MAX_FILES = 30_000
+
+    private val safMediaCache =
+        ConcurrentHashMap<String, Pair<MediaScanResult<SafCachedEntry>, Long>>()
+    private val deepMediaCache =
+        ConcurrentHashMap<String, Pair<MediaScanResult<DeepCachedEntry>, Long>>()
+
+    private fun newMediaCallPool(name: String) = ThreadPoolExecutor(
+        2,
+        2,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(2),
+        { task -> Thread(task, name).apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+
+    private val safMediaCallPool = newMediaCallPool("lfm-media-saf")
+    private val deepMediaCallPool = newMediaCallPool("lfm-media-deep")
+
+    fun invalidateMediaScanCache() {
+        safMediaCache.clear()
+        deepMediaCache.clear()
+    }
+
+    private fun <T> boundedMediaCall(
+        pool: ThreadPoolExecutor,
+        timeoutMs: Long,
+        call: () -> T
+    ): Result<T> {
+        val future = try {
+            pool.submit(Callable<T> { call() })
+        } catch (t: Throwable) {
+            return Result.failure(t)
+        }
+
+        return try {
+            Result.success(future.get(timeoutMs, TimeUnit.MILLISECONDS))
+        } catch (t: TimeoutException) {
+            future.cancel(true)
+            Result.failure(
+                IllegalStateException("Lời gọi provider/Binder quá ${timeoutMs}ms", t)
+            )
+        } catch (t: ExecutionException) {
+            Result.failure(t.cause ?: t)
+        } catch (t: InterruptedException) {
+            Thread.currentThread().interrupt()
+            future.cancel(true)
+            Result.failure(t)
+        } catch (t: Throwable) {
+            future.cancel(true)
+            Result.failure(t)
+        }
+    }
+
+    internal fun scanSafMediaSnapshot(
+        context: Context,
+        treeUri: Uri,
+        category: MediaCategory,
+        shouldStop: () -> Boolean = { false },
+        onPartial: ((List<SafCachedEntry>, MediaScanProgress) -> Unit)? = null
+    ): MediaScanResult<SafCachedEntry> {
+        val cacheKey = "$treeUri|${category.name}"
+        val now = System.currentTimeMillis()
+        safMediaCache[cacheKey]?.let { cached ->
+            if (now - cached.second < MEDIA_SCAN_CACHE_TTL_MS) {
+                runCatching { onPartial?.invoke(cached.first.entries, cached.first.progress) }
+                return cached.first
+            }
+            safMediaCache.remove(cacheKey)
+        }
+
+        val rootId = runCatching { TermuxSafOps.rootDocId(treeUri) }.getOrNull()
+        if (rootId.isNullOrBlank()) {
+            val result = MediaScanResult(
+                emptyList(),
+                MediaScanProgress(0, 0, 1, false, "Không lấy được SAF root document ID")
+            )
+            runCatching { onPartial?.invoke(result.entries, result.progress) }
+            return result
+        }
+
+        data class Node(
+            val docId: String,
+            val relPath: String,
+            val ancestors: Set<String>
+        )
+
+        val queue = ArrayDeque<Node>()
+        val seenOccurrences = HashSet<Pair<String, String>>()
+        val out = ArrayList<SafCachedEntry>(512)
+        queue.add(Node(rootId, "~", setOf(rootId)))
+
+        val deadline = System.currentTimeMillis() + MEDIA_SCAN_TIMEOUT_MS
+        var visited = 0
+        var failed = 0
+        var rootOk = false
+        var stopReason: String? = null
+        var lastPublishMs = 0L
+        var lastPublishCount = 0
+
+        fun publish(force: Boolean = false) {
+            val tick = System.currentTimeMillis()
+            if (!force &&
+                tick - lastPublishMs < 450L &&
+                out.size - lastPublishCount < 24
+            ) return
+
+            val progress = MediaScanProgress(
+                visited,
+                out.size,
+                failed,
+                false,
+                null
+            )
+            runCatching { onPartial?.invoke(out.toList(), progress) }
+            lastPublishMs = tick
+            lastPublishCount = out.size
+        }
+
+        while (queue.isNotEmpty()) {
+            if (shouldStop()) {
+                stopReason = "Đã chuyển khỏi danh mục đang quét"
+                break
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                stopReason = "Hết thời gian quét tổng"
+                break
+            }
+            if (visited >= MEDIA_SCAN_MAX_DIRS) {
+                stopReason = "Đạt giới hạn thư mục"
+                break
+            }
+
+            val node = queue.removeFirst()
+            visited++
+
+            val response = boundedMediaCall(safMediaCallPool, MEDIA_SCAN_CALL_TIMEOUT_MS) {
+                TermuxSafOps.listChildren(
+                    context = context,
+                    treeUri = treeUri,
+                    parentDocId = node.docId,
+                    showHidden = true,
+                    sortOrder = SortOrder.NAME_ASC,
+                    computeDeepMtime = false
+                ).getOrThrow()
+            }
+
+            val children = response.getOrNull()
+            if (children == null) {
+                failed++
+                publish()
+                continue
+            }
+
+            if (node.docId == rootId) rootOk = true
+
+            for (item in children) {
+                if (node.docId == rootId && item.isDir && item.name == "storage") {
+                    continue
+                }
+
+                if (!seenOccurrences.add(node.docId to item.docId)) continue
+
+                if (item.isDir) {
+                    if (item.docId !in node.ancestors) {
+                        queue.addLast(
+                            Node(
+                                item.docId,
+                                "${node.relPath}/${item.name}",
+                                node.ancestors + item.docId
+                            )
+                        )
+                    }
+                } else if (FileOps.matchesCategory(item.name, category)) {
+                    out.add(
+                        SafCachedEntry(
+                            docId = item.docId,
+                            parentDocId = node.docId,
+                            name = item.name,
+                            isDir = false,
+                            size = item.size,
+                            lastModified = item.lastModified,
+                            relPath = node.relPath
+                        )
+                    )
+                    if (out.size >= MEDIA_SCAN_MAX_FILES) {
+                        stopReason = "Đạt giới hạn tệp Media"
+                        break
+                    }
+                }
+            }
+
+            publish()
+            if (stopReason != null) break
+        }
+
+        val complete = rootOk && queue.isEmpty() && failed == 0 && stopReason == null
+        val reason = if (complete) null else stopReason
+            ?: if (!rootOk) "Không đọc được thư mục gốc SAF"
+            else if (failed > 0) "Có $failed thư mục SAF không đọc được"
+            else "Cây SAF chưa được duyệt hết"
+
+        val result = MediaScanResult(
+            out.toList(),
+            MediaScanProgress(visited, out.size, failed, complete, reason)
+        )
+        runCatching { onPartial?.invoke(result.entries, result.progress) }
+
+        if (complete) {
+            safMediaCache[cacheKey] = result to System.currentTimeMillis()
+        }
+        return result
+    }
+
+    internal fun scanDeepMediaSnapshot(
+        category: MediaCategory,
+        shouldStop: () -> Boolean = { false },
+        onPartial: ((List<DeepCachedEntry>, MediaScanProgress) -> Unit)? = null
+    ): MediaScanResult<DeepCachedEntry> {
+        val cacheKey =
+            "${DeepBridgeProto.DEEP_DATA}|${DeepBridgeProto.DEEP_OBB}|${category.name}"
+        val now = System.currentTimeMillis()
+        deepMediaCache[cacheKey]?.let { cached ->
+            if (now - cached.second < MEDIA_SCAN_CACHE_TTL_MS) {
+                runCatching { onPartial?.invoke(cached.first.entries, cached.first.progress) }
+                return cached.first
+            }
+            deepMediaCache.remove(cacheKey)
+        }
+
+        if (!DeepBridgeClient.currentStatus().connected) {
+            val result = MediaScanResult(
+                emptyList(),
+                MediaScanProgress(0, 0, 0, false, "Deep Bridge chưa kết nối")
+            )
+            runCatching { onPartial?.invoke(result.entries, result.progress) }
+            return result
+        }
+
+        val roots = listOf(DeepBridgeProto.DEEP_DATA, DeepBridgeProto.DEEP_OBB)
+        val queue = ArrayDeque<String>()
+        val visitedPaths = HashSet<String>()
+        roots.forEach {
+            queue.addLast(it)
+            visitedPaths.add(it)
+        }
+
+        val successfulRoots = HashSet<String>()
+        val out = ArrayList<DeepCachedEntry>(512)
+        val deadline = System.currentTimeMillis() + MEDIA_SCAN_TIMEOUT_MS
+        var visited = 0
+        var failed = 0
+        var stopReason: String? = null
+        var lastPublishMs = 0L
+        var lastPublishCount = 0
+
+        fun publish(force: Boolean = false) {
+            val tick = System.currentTimeMillis()
+            if (!force &&
+                tick - lastPublishMs < 450L &&
+                out.size - lastPublishCount < 24
+            ) return
+
+            val progress = MediaScanProgress(
+                visited,
+                out.size,
+                failed,
+                false,
+                null
+            )
+            runCatching { onPartial?.invoke(out.toList(), progress) }
+            lastPublishMs = tick
+            lastPublishCount = out.size
+        }
+
+        while (queue.isNotEmpty()) {
+            if (shouldStop()) {
+                stopReason = "Đã chuyển khỏi danh mục đang quét"
+                break
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                stopReason = "Hết thời gian quét tổng"
+                break
+            }
+            if (visited >= MEDIA_SCAN_MAX_DIRS) {
+                stopReason = "Đạt giới hạn thư mục"
+                break
+            }
+
+            val current = queue.removeFirst()
+            visited++
+
+            val response = boundedMediaCall(deepMediaCallPool, MEDIA_SCAN_CALL_TIMEOUT_MS) {
+                DeepBridgeClient.listDir(
+                    current,
+                    showHidden = true,
+                    sortOrder = SortOrder.NAME_ASC,
+                    computeDeepMtime = false
+                ).getOrThrow()
+            }
+
+            val children = response.getOrNull()
+            if (children == null) {
+                failed++
+                publish()
+                continue
+            }
+
+            if (current in roots) successfulRoots.add(current)
+
+            for (item in children) {
+                if (item.isDir) {
+                    if (visitedPaths.add(item.path)) queue.addLast(item.path)
+                } else if (FileOps.matchesCategory(item.name, category)) {
+                    out.add(
+                        DeepCachedEntry(
+                            path = item.path,
+                            parent = current,
+                            name = item.name,
+                            isDir = false,
+                            size = item.size,
+                            lastModified = item.lastModified
+                        )
+                    )
+                    if (out.size >= MEDIA_SCAN_MAX_FILES) {
+                        stopReason = "Đạt giới hạn tệp Media"
+                        break
+                    }
+                }
+            }
+
+            publish()
+            if (stopReason != null) break
+        }
+
+        val complete = successfulRoots.containsAll(roots) &&
+            queue.isEmpty() && failed == 0 && stopReason == null
+
+        val reason = if (complete) null else stopReason
+            ?: if (failed > 0) "Có $failed thư mục DEEP không đọc được"
+            else if (!successfulRoots.containsAll(roots)) "Không đọc được đủ hai root DEEP"
+            else "Cây DEEP chưa được duyệt hết"
+
+        val result = MediaScanResult(
+            out.toList(),
+            MediaScanProgress(visited, out.size, failed, complete, reason)
+        )
+        runCatching { onPartial?.invoke(result.entries, result.progress) }
+
+        if (complete) {
+            deepMediaCache[cacheKey] = result to System.currentTimeMillis()
+        }
+        return result
+    }
+
 
 }
 

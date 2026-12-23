@@ -1171,6 +1171,7 @@ fun CategoryAlbumView(
     items: List<FileItem>,
     loading: Boolean,
     error: String? = null,
+    notice: String? = null,
     rootPath: String,
     selectedFolder: String?,
     displayMode: DisplayMode,
@@ -1258,8 +1259,18 @@ fun CategoryAlbumView(
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(FmTheme.c.surfaceAlt))
 
+        if (notice != null && items.isNotEmpty()) {
+            Text(
+                text = notice,
+                color = if (notice.startsWith("Quét chưa đầy đủ")) GridDangerRed else GridTextSub,
+                fontSize = 10.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            loading && items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Đang quét ${category.label}...", color = GridTextSub, fontSize = 13.sp)
             }
             error != null -> Box(
@@ -1269,7 +1280,11 @@ fun CategoryAlbumView(
                 Text(error, color = GridDangerRed, fontSize = 12.sp)
             }
             items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Không tìm thấy tệp nào.", color = GridTextSub, fontSize = 13.sp)
+                Text(
+                    notice ?: "Không tìm thấy tệp nào.",
+                    color = if (notice?.startsWith("Quét chưa đầy đủ") == true) GridDangerRed else GridTextSub,
+                    fontSize = 13.sp
+                )
             }
             // Cấp 1: Danh sách thư mục chứa (ở chế độ Liệt kê gom gọn theo thư mục gốc, hỗ trợ nhấn giữ chọn nhiều)
             activeAlbum == null -> {
