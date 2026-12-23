@@ -518,3 +518,16 @@ Ràng buộc:
 - Backup APK trước build: `/data/data/com.termux/files/home/None/backup/local-fm/20261223T141911Z-24647/app-release.before-fix.apk` nếu APK cũ tồn tại.
 - Visual acceptance TERMUX/DEEP: UNKNOWN; chưa suy rộng từ build/install.
 
+
+## 20. Per-zone Media — visual acceptance TERMUX và DEEP — 2026-12-23
+
+- Bosz xác nhận trực quan: UI Media xem được ảnh từ vùng TERMUX và DEEP.
+- Visual acceptance đối với khả năng hiển thị ảnh từ hai vùng: **PASS theo xác nhận của người vận hành**.
+- Release build/install liên quan: **PASS**, session `20261223T141911Z-24647`.
+- Release APK SHA-256: `be970d7515aafe63a7a5b8266efb0e32cf3bc13fdc666244bf8bdb09ab64ac8a`.
+- Phạm vi xác nhận trực quan: ảnh từ TERMUX và DEEP hiển thị được trong UI Media.
+- Không suy rộng kết quả này thành PASS cho mọi trường hợp scan, tính đầy đủ snapshot, mọi định dạng media hoặc toàn bộ tiêu chí chất lượng sản phẩm.
+- Source correction generic `MediaScanResult` đã được ghi tại mục 19; checkpoint này chỉ bổ sung bằng chứng nghiệm thu trực quan, không thay đổi source.
+
+**Trạng thái hiện tại:** Per-zone Media đã có bằng chứng build/install PASS và xác nhận trực quan hiển thị ảnh TERMUX/DEEP PASS trong phạm vi nêu trên. Các trường hợp scan chưa được kiểm thử riêng vẫn giữ trạng thái UNKNOWN.
+
