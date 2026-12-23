@@ -73,6 +73,9 @@
             android:name=".DeepBridgeProvider"
             android:authorities="dev.bosz.localfm.deepbridge"
             android:exported="true" />
+        <receiver
+            android:name=".TermuxSafDeleteResultReceiver"
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="dev.bosz.localfm.fileprovider"

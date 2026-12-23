@@ -341,11 +341,20 @@ object TermuxSafOps {
             ?: error("Không xác định được thư mục cha; giữ nguyên nguồn")
 
         val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-        DocumentsContract.removeDocument(
-            context.contentResolver,
-            item.uri,
-            parentUri
-        )
+        try {
+            DocumentsContract.removeDocument(
+                context.contentResolver,
+                item.uri,
+                parentUri
+            )
+        } catch (unsupported: UnsupportedOperationException) {
+            if (treeUri.authority != "com.termux.documents") throw unsupported
+            TermuxSafDeleteBridge.delete(
+                context,
+                item.docId,
+                parentId
+            ).getOrThrow()
+        }
         invalidateMtimeCache()
     }
 
