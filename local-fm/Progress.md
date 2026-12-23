@@ -204,11 +204,29 @@ Nhật ký build, lệnh Termux, quy trình kiểm thử, kết quả runtime, c
 - Đây là kết quả do người vận hành xác nhận; chưa có log chi tiết hoặc hash artifact đi kèm trong checkpoint này.
 - Không suy rộng kết quả này thành PASS cho mọi provider, mọi occurrence hoặc mọi kiểu transfer.
 
-### 12.3. Permission dashboard — trạng thái tiếp theo
 
-- Source hiện có bốn mục: All Files Access, SAF tree, RUN_COMMAND và `allow-external-apps` probe.
-- `MainActivity.refreshState()` đã reload SAF URI và xác nhận persisted read/write permission.
-- Phát hiện điểm cần xử lý: khi RUN_COMMAND bị thu hồi bên ngoài ứng dụng, `refreshState()` cập nhật quyền nhưng chưa reset `termuxProbeStatus`; probe PASS cũ có thể còn hiển thị.
-- Chưa có bằng chứng runtime xác nhận toàn bộ bốn trạng thái dashboard.
-- Bước tiếp theo: sửa trạng thái probe khi RUN_COMMAND không còn quyền, build/cài Release và kiểm thử thu hồi/cấp lại quyền.
+### 12.3. Permission dashboard — hoàn tất kiểm thử
 
+- Source `MainActivity.refreshState()` đã cập nhật trạng thái RUN_COMMAND khi ứng dụng resume.
+- Khi RUN_COMMAND không còn được cấp, `termuxProbeStatus` được reset về `UNKNOWN`, không giữ kết quả probe PASS cũ.
+- Probe `allow-external-apps` chạy lệnh `printf LOCALFM_RUN_COMMAND_OK` qua Termux; kết quả PASS chỉ được ghi nhận khi Termux trả exit code 0.
+- Bosz xác nhận kiểm thử dashboard đạt đủ bốn trạng thái: All Files Access, SAF tree, RUN_COMMAND và `allow-external-apps`.
+- Kết quả kiểm thử quyền là xác nhận của người vận hành; không suy rộng thành kiểm thử mọi phiên bản Termux hoặc mọi thiết bị.
+
+### 12.4. Release và source checkpoint — 2026-12-23
+
+- Source baseline trước patch: `9cc6de324b104af15f501fc6025d0693924925e8`.
+- File source thay đổi: `app/src/main/java/dev/bosz/localfm/MainActivity.kt`.
+- Patch giới hạn trong `refreshState()`: đồng bộ quyền RUN_COMMAND và reset probe về `UNKNOWN` khi quyền bị thu hồi.
+- Release build qua `artifacts/build.sh release --install`: PASS.
+- Gradle build: PASS.
+- APK signature và ZIP alignment: PASS.
+- Permission hậu kiểm: PASS; không có `ACCESS_NETWORK_STATE`.
+- Release APK SHA-256: `7d36abd11801f6c7b3142cc9b1c8a460fdd363add86298296f31a21123e315bc`.
+- Cài đặt và mở ứng dụng: PASS.
+- Runtime PID được báo cáo: `22750`.
+- Version: `0.8.7-icon-media-studio`.
+- Source sau patch đã được người vận hành đẩy lên Cloud.
+- Cloud commit được báo cáo: `11614d8d998035e404d6793d5b174c249ce1fe90`.
+- Cloud `MainActivity.kt` đã đối chiếu trùng nội dung source patch.
+- Cập nhật này chỉ ghi nhận bằng chứng build, runtime và kiểm thử quyền; không thay đổi quyết định kiến trúc.
