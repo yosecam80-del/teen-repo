@@ -568,3 +568,14 @@ Ràng buộc:
 - Scope: SAF occurrence identity, parent-graph target ancestry, content-index fan-out, one indexing pass per document identity and parent-context propagation.
 - Build script, Gradle configuration, signing and toolchain were not intentionally modified.
 - Runtime Search behavior remains unaccepted until tested on-device.
+
+## Unified Search Stage 4A — occurrence-aware mutation — 20261223T175732Z-25878
+
+- Cloud baseline: `main @ 662f6f00b9886436c5ec0207d91b75fc9a72caaf`.
+- Mutation: SAF occurrence identity `(treeUri, parentDocumentId, docId)`; SAF target ancestry via snapshot `relPath`; FTS/OCR/ASR/vector result fan-out; one content extraction pass per document ID; parent context propagated through Search UI, Explorer, whitelist and paste destination.
+- Source mutation: **FAIL:1**.
+- Release build/install: **SKIPPED** (exit `125`).
+- `artifacts/build.sh`, Gradle configuration, Manifest, signing and toolchain: unchanged by this mutation.
+- Runtime behavior acceptance: **UNKNOWN** until on-device tests verify duplicate document occurrences, exact folder targets, descendant matching, content-engine fan-out and paste destination context.
+- Session artifacts and backups: `~/None/tmp/local-fm/20261223T175732Z-25878/` and `~/None/backup/local-fm/20261223T175732Z-25878/`.
+
