@@ -539,3 +539,13 @@ Ràng buộc:
 - Patcher baseline: `20261223T170638Z-3967`.
 - Scope: SearchEngine SAF occurrence identity, parent ancestry, content-index fan-out and all surveyed SearchTarget SAF call-sites.
 - Source/runtime acceptance: chỉ xác nhận theo kết quả patcher và build/install của session này; không suy rộng ngoài bằng chứng.
+
+
+## Unified Search Stage 4A — correction attempt — 20261223T171741Z-8485
+
+- Patcher baseline: `20261223T171328Z-7037/mutate.py`; executed in memory, không lưu script sửa mới.
+- TERMUX candidate-count replacement: chỉ thay occurrence đầu trong nhánh TERMUX; occurrence DEEP giữ nguyên.
+- FileBrowser duplicate replacement: bỏ qua nếu call-site tương ứng đã được patch trước đó.
+- Patcher execution: **FAIL:1**.
+- Release build/install: **SKIPPED**.
+- Source/runtime acceptance: chỉ xác nhận theo output patcher và build/install của session; chưa suy rộng sang kiểm thử hành vi.
