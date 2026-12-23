@@ -66,7 +66,21 @@ private object BgRunner {
 
 private val LocalMediaOpener = staticCompositionLocalOf<(FileItem, List<FileItem>) -> Unit> { { _, _ -> } }
 
-private enum class ViewMode { HOME, SINGLE, CATEGORY, DUAL, TERMUX, DEEP, WHITELIST, SEARCH, ANALYZER, AI_HUB }
+private enum class ViewMode {
+    HOME, SINGLE, MEDIA_LOCAL, MEDIA_TERMUX, MEDIA_DEEP,
+    DUAL, TERMUX, DEEP, WHITELIST, SEARCH, ANALYZER, AI_HUB
+}
+
+private fun ViewMode.isMediaPage(): Boolean =
+    this == ViewMode.MEDIA_LOCAL ||
+    this == ViewMode.MEDIA_TERMUX ||
+    this == ViewMode.MEDIA_DEEP
+
+private fun mediaPageMode(zone: MediaZone): ViewMode = when (zone) {
+    MediaZone.LOCAL -> ViewMode.MEDIA_LOCAL
+    MediaZone.TERMUX -> ViewMode.MEDIA_TERMUX
+    MediaZone.DEEP -> ViewMode.MEDIA_DEEP
+}
 private enum class MainTab { HOME, EXPLORER, MEDIA, TRANSFER, TOOLS }
 
 private val LocalArchiveOpener = compositionLocalOf<(File) -> Unit> { {} }
@@ -142,6 +156,7 @@ fun LocalFmApp(
     var activeMediaZone by remember { mutableStateOf(MediaZone.LOCAL) }
     var mediaZonePicker by remember { mutableStateOf<MediaZone?>(null) }
     var categoryLoading by remember { mutableStateOf(false) }
+    var categoryError by remember { mutableStateOf<String?>(null) }
 
     var actionItem by remember { mutableStateOf<FileItem?>(null) }
     var actionSourceSide by remember { mutableStateOf<Int?>(null) }
@@ -156,7 +171,7 @@ fun LocalFmApp(
     var archiveProgress by remember { mutableStateOf<ArchiveProgress?>(null) }
     var archiveHandle by remember { mutableStateOf<ArchiveTaskHandle?>(null) }
 
-    val isVisualMediaContext = (mode == ViewMode.CATEGORY &&
+    val isVisualMediaContext = (mode.isMediaPage() &&
         (activeCategory == MediaCategory.IMAGES || activeCategory == MediaCategory.VIDEOS))
     val currentDisplayMode = when {
         mode == ViewMode.SEARCH -> searchDisplayMode
@@ -232,7 +247,7 @@ fun LocalFmApp(
             val d = if (activeDualSide == 0) leftPane.dir else rightPane.dir
             SearchTarget.LocalPath(d.path, true)
         }
-        ViewMode.CATEGORY -> activeCategory?.let { SearchTarget.MediaGroup(it, selectedCategoryFolder) }
+        ViewMode.MEDIA_LOCAL, ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> activeCategory?.let { SearchTarget.MediaGroup(it, selectedCategoryFolder) }
         ViewMode.TERMUX -> termuxPasteDest?.let { SearchTarget.SafPath(it.treeUri, it.docId, true, it.label) }
         ViewMode.DEEP -> SearchTarget.DeepPath(deepPasteDest?.dirPath ?: DeepBridgeProto.DEEP_DATA, true)
         else -> null
@@ -247,7 +262,7 @@ fun LocalFmApp(
         showTransferCenter -> MainTab.TRANSFER
         showPermissionDashboard || mode == ViewMode.AI_HUB || mode == ViewMode.ANALYZER || mode == ViewMode.WHITELIST -> MainTab.TOOLS
         mode == ViewMode.HOME -> MainTab.HOME
-        mode == ViewMode.CATEGORY -> MainTab.MEDIA
+        mode.isMediaPage() -> MainTab.MEDIA
         else -> MainTab.EXPLORER
     }
 
@@ -417,76 +432,98 @@ fun LocalFmApp(
         deepConnected: Boolean
     ) {
         val token = catSeq.incrementAndGet()
-        val keepOld = silent && activeCategory == cat && activeMediaZone == zone && categoryItems.isNotEmpty()
+        if (activeMediaZone != zone) selectedCategoryFolder = null
+
         activeCategory = cat
         activeMediaZone = zone
-        if (!keepOld) {
-            categoryLoading = true
-            categoryItems = emptyList()
-        }
-        val t0 = System.currentTimeMillis()
-        val termuxOk = zone == MediaZone.TERMUX && termuxTreeUri != null
-        val deepOk = zone == MediaZone.DEEP && deepConnected
-        BgRunner.run({
-            val local = if (zone == MediaZone.LOCAL) {
-                FileOps.scanCategory(context, root, cat, sortOrder, showHidden)
-            } else {
-                emptyList()
-            }
-            val saf = if (termuxOk) {
-                termuxTreeUri?.let { treeUri ->
-                    UnifiedIndexSync.currentSafEntries().ifEmpty {
-                        val (scanned, _) = UnifiedIndexSync.scanSafSnapshot(context, treeUri)
-                        UnifiedIndexSync.updateSafSnapshot(scanned)
-                        scanned
-                    }
-                } ?: emptyList()
-            } else {
-                emptyList()
-            }
-            val deep = if (deepOk) {
-                UnifiedIndexSync.currentDeepEntries().ifEmpty {
-                    val (scanned, _) = UnifiedIndexSync.scanDeepSnapshot()
-                    UnifiedIndexSync.updateDeepSnapshot(scanned)
-                    scanned
-                }
-            } else {
-                emptyList()
-            }
-            FileOps.mergeCategoryZones(
-                context = context,
-                root = root,
-                category = cat,
-                sortOrder = sortOrder,
-                showHidden = showHidden,
-                zone = zone,
-                local = local,
-                saf = saf,
-                deep = deep,
-                termuxTreeUri = termuxTreeUri
-            )
-        }) { list ->
-            if (catSeq.get() != token) return@run
-            val ms = System.currentTimeMillis() - t0
-            categoryItems = list
-            categoryLoading = false
-            statusText = "${cat.label} • ${zone.label}: ${list.size} mục • ${ms} ms"
-        }
-    }
+        mode = mediaPageMode(zone)
+        categoryLoading = true
+        categoryItems = emptyList()
+        categoryError = null
 
-    fun openZoneMedia(item: FileItem) {
-        val uri = item.uri ?: return
-        val ext = item.name.substringAfterLast('.', "").lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: "application/octet-stream"
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (!silent) statusText = "Đang quét ${cat.label} • ${zone.label}..."
+        val t0 = System.currentTimeMillis()
+
+        BgRunner.run({
+            runCatching {
+                val local = if (zone == MediaZone.LOCAL) {
+                    FileOps.scanCategory(context, root, cat, sortOrder, showHidden)
+                } else {
+                    emptyList()
+                }
+
+                val saf: List<SafCachedEntry>
+                val deep: List<DeepCachedEntry>
+
+                when (zone) {
+                    MediaZone.LOCAL -> {
+                        saf = emptyList()
+                        deep = emptyList()
+                    }
+
+                    MediaZone.TERMUX -> {
+                        val tree = termuxTreeUri
+                            ?: error("Chưa cấp quyền SAF tree cho TERMUX")
+
+                        val (scanned, complete) =
+                            UnifiedIndexSync.scanSafSnapshot(context, tree)
+
+                        check(complete) {
+                            "SAF scan chưa hoàn chỉnh: provider lỗi, quá thời gian hoặc vượt giới hạn. Hãy kiểm tra quyền rồi làm mới."
+                        }
+
+                        saf = scanned
+                        deep = emptyList()
+                    }
+
+                    MediaZone.DEEP -> {
+                        check(deepConnected) {
+                            "Deep Bridge chưa kết nối"
+                        }
+
+                        val (scanned, complete) =
+                            UnifiedIndexSync.scanDeepSnapshot()
+
+                        check(complete) {
+                            "DEEP scan chưa hoàn chỉnh: bridge lỗi, quá thời gian hoặc vượt giới hạn. Hãy kiểm tra bridge rồi làm mới."
+                        }
+
+                        saf = emptyList()
+                        deep = scanned
+                    }
+                }
+
+                FileOps.mergeCategoryZones(
+                    context = context,
+                    root = root,
+                    category = cat,
+                    sortOrder = sortOrder,
+                    showHidden = showHidden,
+                    zone = zone,
+                    local = local,
+                    saf = saf,
+                    deep = deep,
+                    termuxTreeUri = termuxTreeUri
+                )
+            }
+        }) { result ->
+            if (catSeq.get() != token) return@run
+
+            val elapsed = System.currentTimeMillis() - t0
+            result.fold(
+                onSuccess = { list ->
+                    categoryItems = list
+                    categoryError = null
+                    statusText = "${cat.label} • ${zone.label}: ${list.size} mục • ${elapsed} ms"
+                },
+                onFailure = { error ->
+                    categoryItems = emptyList()
+                    categoryError = error.message
+                        ?: "Không thể đọc Media từ ${zone.label}"
+                    statusText = "Media ${zone.label}: ${categoryError}"
+                }
             )
-        }.onFailure {
-            statusText = "Không mở được tệp ${item.zone.label}"
+            categoryLoading = false
         }
     }
 
@@ -504,7 +541,7 @@ fun LocalFmApp(
                 loadDual(0, leftPane.dir, silent = silent)
                 loadDual(1, rightPane.dir, silent = silent)
             }
-            ViewMode.CATEGORY -> activeCategory?.let { loadCategory(it, activeMediaZone, silent = silent, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
+            ViewMode.MEDIA_LOCAL, ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> activeCategory?.let { loadCategory(it, activeMediaZone, silent = silent, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
             ViewMode.TERMUX -> Unit
             ViewMode.DEEP -> deepReloadTrigger++
             ViewMode.WHITELIST -> {
@@ -529,7 +566,7 @@ fun LocalFmApp(
             ViewMode.AI_HUB -> Unit
             ViewMode.HOME, ViewMode.ANALYZER -> Unit
         }
-        if (mode != ViewMode.CATEGORY && hasStoragePerm) {
+        if (!mode.isMediaPage() && hasStoragePerm) {
             FileOps.prewarmHiddenCache(context, root)
         }
     }
@@ -568,7 +605,7 @@ fun LocalFmApp(
 
     fun visibleSelectableItems(): List<FileItem> = when (mode) {
         ViewMode.SINGLE -> singlePane.items
-        ViewMode.CATEGORY -> {
+        ViewMode.MEDIA_LOCAL, ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> {
             val sel = selectedCategoryFolder
             if (sel != null) {
                 categoryItems.filter { (it.file.parent ?: "/") == sel }
@@ -1076,10 +1113,28 @@ fun LocalFmApp(
 
     fun openMedia(target: FileItem, pool: List<FileItem>) {
         val kind = FileOps.mediaKindOf(target.file) ?: return
-        val sameKind = pool.filter { FileOps.mediaKindOf(it.file) == kind }
+        if (target.zone != MediaZone.LOCAL && target.uri == null) {
+            statusText = "Thiếu URI truy cập media ${target.zone.label}"
+            return
+        }
+
+        val sameKind = pool.filter {
+            it.zone == target.zone &&
+                FileOps.mediaKindOf(it.file) == kind &&
+                (it.zone == MediaZone.LOCAL || it.uri != null)
+        }
         val list = if (sameKind.isNotEmpty()) sameKind else listOf(target)
         val idx = list.indexOfFirst { it.path == target.path }.coerceAtLeast(0)
-        mediaSession = MediaViewerSession(kind, list, idx)
+        val uriMap = list.mapNotNull { item ->
+            item.uri?.let { uri -> item.path to uri }
+        }.toMap()
+
+        mediaSession = MediaViewerSession(
+            kind = kind,
+            items = list,
+            initialIndex = idx,
+            uriMap = uriMap
+        )
     }
 
     LaunchedEffect(sortOrder) {
@@ -1105,7 +1160,6 @@ fun LocalFmApp(
                     loadDual(0, leftPane.dir)
                     loadDual(1, rightPane.dir)
                 }
-                ViewMode.CATEGORY -> activeCategory?.let { loadCategory(it, activeMediaZone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected) }
                 else -> Unit
             }
         }
@@ -1134,7 +1188,7 @@ fun LocalFmApp(
                     mode = ViewMode.HOME
                 }
             }
-            ViewMode.CATEGORY -> {
+            ViewMode.MEDIA_LOCAL, ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> {
                 if (selectedCategoryFolder != null) {
                     selectedCategoryFolder = null
                 } else {
@@ -1640,7 +1694,7 @@ fun LocalFmApp(
                         }
                     }
                 }
-                mode == ViewMode.CATEGORY -> {
+                mode.isMediaPage() -> {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1903,7 +1957,7 @@ fun LocalFmApp(
                                     Text("Dán Phải", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            ViewMode.CATEGORY -> {
+                            ViewMode.MEDIA_LOCAL -> {
                                 val selFolder = selectedCategoryFolder
                                 if (selFolder != null) {
                                     Box(
@@ -1917,6 +1971,7 @@ fun LocalFmApp(
                                     }
                                 }
                             }
+                            ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> Unit
                             ViewMode.TERMUX -> {
                                 val dst = termuxPasteDest
                                 if (dst != null) {
@@ -1990,8 +2045,7 @@ fun LocalFmApp(
                     onOpenCategory = { cat, zone ->
                         selectedCategoryFolder = null
                         FileOps.invalidateCategoryCache()
-                        mode = ViewMode.CATEGORY
-                        loadCategory(cat, zone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                                                loadCategory(cat, zone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
                     },
                     onPickMediaZone = { mediaZonePicker = it },
                     onOpenTermux = { mode = ViewMode.TERMUX },
@@ -2029,11 +2083,17 @@ fun LocalFmApp(
                     }
                 )
 
-                ViewMode.CATEGORY -> CategoryAlbumView(
+                ViewMode.MEDIA_LOCAL, ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> CategoryAlbumView(
                     category = activeCategory ?: MediaCategory.IMAGES,
+                    zone = activeMediaZone,
                     items = categoryItems,
                     loading = categoryLoading,
-                    rootPath = root.path,
+                    error = categoryError,
+                    rootPath = when (activeMediaZone) {
+                        MediaZone.LOCAL -> root.path
+                        MediaZone.TERMUX -> "~"
+                        MediaZone.DEEP -> ""
+                    },
                     selectedFolder = selectedCategoryFolder,
                     displayMode = currentDisplayMode,
                     showHidden = showHidden,
@@ -2051,11 +2111,15 @@ fun LocalFmApp(
                     onPinchZoom = { applyPinchZoom(it) },
                     onItemOpen = { item, folderPool ->
                         when {
-                            item.zone == MediaZone.TERMUX && item.uri != null -> openZoneMedia(item)
-                            item.zone == MediaZone.DEEP && item.uri != null -> openZoneMedia(item)
-                            FileOps.mediaKindOf(item.file) != null -> openMedia(item, folderPool)
-                            ArchiveEngine.isArchiveFile(item.name) -> archiveBrowseFile = item.file
-                            DocumentStudio.isDocument(item.name) -> openDocumentSmart(DocSource.Local(item.file))
+                            FileOps.mediaKindOf(item.file) != null ->
+                                openMedia(item, folderPool)
+
+                            item.zone == MediaZone.LOCAL && ArchiveEngine.isArchiveFile(item.name) ->
+                                archiveBrowseFile = item.file
+
+                            item.zone == MediaZone.LOCAL && DocumentStudio.isDocument(item.name) ->
+                                openDocumentSmart(DocSource.Local(item.file))
+
                             else -> {
                                 actionItem = item
                                 actionSourceSide = null
@@ -2445,9 +2509,8 @@ fun LocalFmApp(
                                 MainTab.MEDIA -> {
                                     showTransferCenter = false
                                     showPermissionDashboard = false
-                                    if (mode != ViewMode.CATEGORY) {
-                                        mode = ViewMode.CATEGORY
-                                        loadCategory(
+                                    if (!mode.isMediaPage()) {
+                                                                                loadCategory(
                                             activeCategory ?: MediaCategory.IMAGES,
                                             activeMediaZone,
                                             termuxTreeUri = termuxTreeUri,
@@ -2617,7 +2680,7 @@ fun LocalFmApp(
             canRunWeb = canRunWebApp,
             runWebLabel = runWebLabel,
             otherPaneDir = otherDir,
-            showJumpParent = (mode == ViewMode.CATEGORY && isLocalZone),
+            showJumpParent = (mode.isMediaPage() && isLocalZone),
             onDismiss = { actionItem = null },
             onRunWeb = {
                 actionItem = null
@@ -2667,20 +2730,18 @@ fun LocalFmApp(
             },
             onOpenMedia = {
                 actionItem = null
-                if (!isLocalZone && item.uri != null) {
-                    openZoneMedia(item)
-                } else {
-                    val pool = when (mode) {
-                        ViewMode.CATEGORY -> {
-                            val sel = selectedCategoryFolder
-                            if (sel != null) categoryItems.filter { (it.file.parent ?: "/") == sel } else categoryItems
-                        }
-                        ViewMode.SINGLE -> singlePane.items
-                        ViewMode.DUAL -> if (actionSourceSide == 1) rightPane.items else leftPane.items
-                        ViewMode.HOME, ViewMode.TERMUX, ViewMode.DEEP, ViewMode.WHITELIST, ViewMode.SEARCH, ViewMode.ANALYZER, ViewMode.AI_HUB -> listOf(item)
+                val pool = when (mode) {
+                    ViewMode.MEDIA_LOCAL, ViewMode.MEDIA_TERMUX, ViewMode.MEDIA_DEEP -> {
+                        val sel = selectedCategoryFolder
+                        if (sel != null) categoryItems.filter { (it.file.parent ?: "/") == sel }
+                        else categoryItems
                     }
-                    openMedia(item, pool)
+                    ViewMode.SINGLE -> singlePane.items
+                    ViewMode.DUAL -> if (actionSourceSide == 1) rightPane.items else leftPane.items
+                    ViewMode.HOME, ViewMode.TERMUX, ViewMode.DEEP, ViewMode.WHITELIST,
+                    ViewMode.SEARCH, ViewMode.ANALYZER, ViewMode.AI_HUB -> listOf(item)
                 }
+                openMedia(item, pool)
             },
             onCopyOther = { dest ->
                 actionItem = null
@@ -2742,8 +2803,7 @@ fun LocalFmApp(
                             mediaZonePicker = null
                             selectedCategoryFolder = null
                             FileOps.invalidateCategoryCache()
-                            mode = ViewMode.CATEGORY
-                            loadCategory(cat, zone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                                                        loadCategory(cat, zone, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
                         }) { Text(label, color = TextMain) }
                     }
                 }

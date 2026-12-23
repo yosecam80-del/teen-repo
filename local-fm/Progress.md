@@ -453,3 +453,40 @@ Ràng buộc:
 - APK backup SHA-256: `d576ecc1a480f2e391b9d9b1a1b83759a22a861aaa55c0909581cf8bfc4a4e99`.
 
 **Trạng thái:** mutation source đã thực hiện. Giai đoạn Data pages chưa được nghiệm thu đầy đủ; cần kiểm tra UI thực tế, đặc biệt trạng thái SAF khi provider bị thu hồi quyền hoặc không phản hồi. Recent files/tasks vẫn là phần chưa triển khai.
+
+## 17. Per-zone Media — mutation checkpoint — 2026-12-23
+
+### 17.1. Baseline và phạm vi
+
+- Cloud baseline: `main @ c29100ee9c61b60a33491226b1599adcfe524672`.
+- Anchor blob SHA: `9ebe4b048f9e1c1ce0266575d34c114cba12145d`.
+- Progress blob SHA trước checkpoint: `8a492bc79172c05491c008bf14df71d3d90a7b32`.
+- Bosz đã xác nhận trực quan Data pages đạt; checkpoint này ghi nhận xác nhận vận hành đó, không suy rộng sang mọi thao tác.
+- Stage 3 được Bosz duyệt: ba trang Media độc lập theo LOCAL, TERMUX và DEEP.
+- Source mutation status: `PASS`.
+
+### 17.2. Source mutation
+
+- `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`: route riêng cho ba Media zone; loader dùng snapshot quét trực tiếp, kiểm tra completeness; Viewer nội bộ nhận URI map cho TERMUX/DEEP.
+- `app/src/main/java/dev/bosz/localfm/MediaGridUi.kt`: album metadata theo zone; không dùng FolderMetaCache LOCAL cho TERMUX/DEEP; không biến album folder ngoài LOCAL thành lựa chọn LOCAL giả.
+- `app/src/main/java/dev/bosz/localfm/StorageAnalyzerEngine.kt`: SAF traversal giữ occurrence theo parent và chống cycle theo ancestry; snapshot không hoàn chỉnh khi có lỗi nhánh, timeout hoặc vượt giới hạn.
+- Không sửa `FileOps.kt`, `TermuxSafOps.kt`, `DeepBridge.kt`, `MediaViewerUi.kt`, `artifacts/build.sh`, Gradle, Manifest, signing hoặc toolchain.
+- Không commit/push Cloud.
+
+### 17.3. Build và runtime
+
+- Command: `bash artifacts/build.sh release --install`.
+- Release build/install: **PASS** (exit `0`).
+- Release APK SHA-256: `ea028c928d4ddaa772006503b7b5d05bb9730222c9c65aa3d4230c7e4e2de556`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261223T132110Z-5842/release-install.out`.
+- APK cũ backup: `/data/data/com.termux/files/home/None/backup/local-fm/20261223T132110Z-5842/app-release.apk`.
+- APK backup SHA-256: `b3673aa4f3bc229a92261c78a26c5412288ae7396a2d7f59ad427908037777e6`.
+- Build script hiện hữu giữ nguyên AAPT2 override tường minh, APK verification, permission check và ADB runtime smoke.
+
+### 17.4. Điểm dừng
+
+- Source mutation được ghi nhận theo kết quả command.
+- Build/install được ghi nhận theo exit code thực tế.
+- Visual acceptance của ba trang Media: CHỜ Bosz kiểm tra giao diện và luồng mở media trên thiết bị.
+- Chưa tuyên bố Stage 3 PASS chỉ dựa trên compile hoặc app launch.
+

@@ -254,86 +254,138 @@ object UnifiedIndexSync {
         maxEntries: Int = 45_000,
         timeoutMs: Long = 18_000L
     ): Pair<List<SafCachedEntry>, Boolean> {
+        data class SafScanNode(
+            val docId: String,
+            val relPath: String,
+            val ancestors: Set<String>
+        )
+
         val out = ArrayList<SafCachedEntry>(1024)
-        val rootId = runCatching { TermuxSafOps.rootDocId(treeUri) }.getOrNull() ?: return emptyList<SafCachedEntry>() to false
-        val queue = ArrayDeque<Pair<String, String>>()
-        val visited = HashSet<String>(512)
-        queue.add(rootId to "~")
-        visited.add(rootId)
+        val rootId = runCatching {
+            TermuxSafOps.rootDocId(treeUri)
+        }.getOrNull() ?: return emptyList<SafCachedEntry>() to false
+
+        val queue = ArrayDeque<SafScanNode>()
+        val seenOccurrences = HashSet<Pair<String, String>>(512)
+        queue.add(SafScanNode(rootId, "~", setOf(rootId)))
+
         val deadline = System.currentTimeMillis() + timeoutMs
         var truncated = false
         var rootOk = false
+        var failed = false
 
         while (queue.isNotEmpty()) {
             if (System.currentTimeMillis() > deadline || out.size >= maxEntries) {
                 truncated = true
                 break
             }
-            val (curId, curRel) = queue.removeFirst()
+
+            val node = queue.removeFirst()
             val res = TermuxSafOps.listChildren(
                 context = context,
                 treeUri = treeUri,
-                parentDocId = curId,
+                parentDocId = node.docId,
                 showHidden = true,
                 sortOrder = SortOrder.NAME_ASC,
                 computeDeepMtime = false
             )
-            if (curId == rootId) {
+
+            if (node.docId == rootId) {
                 if (res.isFailure) return emptyList<SafCachedEntry>() to false
                 rootOk = true
             }
-            val list = res.getOrNull() ?: continue
+
+            val list = res.getOrNull()
+            if (list == null) {
+                failed = true
+                continue
+            }
+
             for (it in list) {
-                if (curId == rootId && it.isDir && it.name == "storage") continue
+                if (node.docId == rootId && it.isDir && it.name == "storage") continue
+
+                val occurrence = node.docId to it.docId
+                if (!seenOccurrences.add(occurrence)) continue
+
                 out.add(
                     SafCachedEntry(
                         docId = it.docId,
-                        parentDocId = curId,
+                        parentDocId = node.docId,
                         name = it.name,
                         isDir = it.isDir,
                         size = it.size,
                         lastModified = it.lastModified,
-                        relPath = curRel
+                        relPath = node.relPath
                     )
                 )
-                if (it.isDir && visited.add(it.docId)) {
-                    queue.addLast(it.docId to "$curRel/${it.name}")
+
+                // Expand each occurrence, but stop cycles within its own ancestry.
+                if (it.isDir && it.docId !in node.ancestors) {
+                    queue.addLast(
+                        SafScanNode(
+                            docId = it.docId,
+                            relPath = "${node.relPath}/${it.name}",
+                            ancestors = node.ancestors + it.docId
+                        )
+                    )
                 }
+
                 if (out.size >= maxEntries) {
                     truncated = true
                     break
                 }
             }
         }
-        return out to (rootOk && !truncated)
+
+        return out to (rootOk && !truncated && !failed)
     }
 
     internal fun scanDeepSnapshot(
         maxEntries: Int = 60_000,
         timeoutMs: Long = 18_000L
     ): Pair<List<DeepCachedEntry>, Boolean> {
-        if (!DeepBridgeClient.currentStatus().connected) return emptyList<DeepCachedEntry>() to false
+        if (!DeepBridgeClient.currentStatus().connected) {
+            return emptyList<DeepCachedEntry>() to false
+        }
+
         val out = ArrayList<DeepCachedEntry>(2048)
         val roots = listOf(DeepBridgeProto.DEEP_DATA, DeepBridgeProto.DEEP_OBB)
         val queue = ArrayDeque<String>()
         val visited = HashSet<String>(1024)
-        for (r in roots) {
-            queue.add(r)
-            visited.add(r)
+        roots.forEach {
+            queue.add(it)
+            visited.add(it)
         }
+
+        val successfulRoots = HashSet<String>()
         val deadline = System.currentTimeMillis() + timeoutMs
         var truncated = false
-        var anyRootOk = false
+        var failed = false
 
         while (queue.isNotEmpty()) {
             if (System.currentTimeMillis() > deadline || out.size >= maxEntries) {
                 truncated = true
                 break
             }
+
             val curPath = queue.removeFirst()
-            val res = DeepBridgeClient.listDir(curPath, showHidden = true, sortOrder = SortOrder.NAME_ASC, computeDeepMtime = false)
-            if (curPath in roots && res.isSuccess) anyRootOk = true
-            val list = res.getOrNull() ?: continue
+            val res = DeepBridgeClient.listDir(
+                curPath,
+                showHidden = true,
+                sortOrder = SortOrder.NAME_ASC,
+                computeDeepMtime = false
+            )
+
+            if (curPath in roots && res.isSuccess) {
+                successfulRoots.add(curPath)
+            }
+
+            val list = res.getOrNull()
+            if (list == null) {
+                failed = true
+                continue
+            }
+
             for (it in list) {
                 out.add(
                     DeepCachedEntry(
@@ -345,17 +397,21 @@ object UnifiedIndexSync {
                         lastModified = it.lastModified
                     )
                 )
+
                 if (it.isDir && visited.add(it.path)) {
                     queue.addLast(it.path)
                 }
+
                 if (out.size >= maxEntries) {
                     truncated = true
                     break
                 }
             }
         }
-        return out to (anyRootOk && !truncated)
+
+        return out to (successfulRoots.containsAll(roots) && !truncated && !failed)
     }
+
 }
 
 // =====================================================================

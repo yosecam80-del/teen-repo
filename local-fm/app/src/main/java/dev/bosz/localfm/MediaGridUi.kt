@@ -1167,8 +1167,10 @@ fun FileGridBody(
 @Composable
 fun CategoryAlbumView(
     category: MediaCategory,
+    zone: MediaZone,
     items: List<FileItem>,
     loading: Boolean,
+    error: String? = null,
     rootPath: String,
     selectedFolder: String?,
     displayMode: DisplayMode,
@@ -1260,6 +1262,12 @@ fun CategoryAlbumView(
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Đang quét ${category.label}...", color = GridTextSub, fontSize = 13.sp)
             }
+            error != null -> Box(
+                Modifier.fillMaxSize().padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(error, color = GridDangerRed, fontSize = 12.sp)
+            }
             items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Không tìm thấy tệp nào.", color = GridTextSub, fontSize = 13.sp)
             }
@@ -1275,7 +1283,8 @@ fun CategoryAlbumView(
                         path = folderPath,
                         isDir = true,
                         size = 0L,
-                        lastModified = f.lastModified()
+                        lastModified = f.lastModified(),
+                        zone = zone
                     )
                 }
                 if (displayMode == DisplayMode.LIST) {
@@ -1285,7 +1294,7 @@ fun CategoryAlbumView(
                             if (rel.isEmpty()) "/" else rel.substringBefore('/')
                         }.entries.toList()
                     }
-                    var expandedRoots by remember(category) { mutableStateOf<Set<String>>(emptySet()) }
+                    var expandedRoots by remember(category, zone) { mutableStateOf<Set<String>>(emptySet()) }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1295,7 +1304,7 @@ fun CategoryAlbumView(
                                 val album = groupAlbums.first()
                                 item(key = "single:${album.folderPath}") {
                                     val isSelected = album.folderPath in selection.selectedPaths
-                                    val dirItem = remember(album.folderPath) { albumAsDirItem(album.folderPath, album.folderName) }
+                                    val dirItem = remember(album.folderPath, zone) { albumAsDirItem(album.folderPath, album.folderName) }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1391,7 +1400,7 @@ fun CategoryAlbumView(
                                         if (rootKey == "/") File(rootPath) else File(rootPath, rootKey)
                                     }
                                     val rootSelected = rootDirFile.path in selection.selectedPaths
-                                    val rootDirItem = remember(rootDirFile.path, rootKey) {
+                                    val rootDirItem = remember(rootDirFile.path, rootKey, zone) {
                                         albumAsDirItem(rootDirFile.path, rootKey)
                                     }
                                     Row(
@@ -1460,7 +1469,7 @@ fun CategoryAlbumView(
                                 if (isExpanded) {
                                     items(groupAlbums, key = { "sub:${it.folderPath}" }) { album ->
                                         val isSelected = album.folderPath in selection.selectedPaths
-                                        val dirItem = remember(album.folderPath) { albumAsDirItem(album.folderPath, album.folderName) }
+                                        val dirItem = remember(album.folderPath, zone) { albumAsDirItem(album.folderPath, album.folderName) }
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1474,10 +1483,13 @@ fun CategoryAlbumView(
                                                 )
                                                 .combinedClickable(
                                                     onClick = {
-                                                        if (selecting) selection.onToggle(dirItem)
+                                                        if (selecting && zone == MediaZone.LOCAL) selection.onToggle(dirItem)
                                                         else onSelectFolder(album.folderPath)
                                                     },
-                                                    onLongClick = { selection.onToggle(dirItem) }
+                                                    onLongClick = {
+                                                        if (zone == MediaZone.LOCAL) selection.onToggle(dirItem)
+                                                        else onSelectFolder(album.folderPath)
+                                                    }
                                                 )
                                                 .padding(7.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1540,7 +1552,7 @@ fun CategoryAlbumView(
                     ) {
                         items(albums, key = { it.folderPath }) { album ->
                             val isSelected = album.folderPath in selection.selectedPaths
-                            val dirItem = remember(album.folderPath) { albumAsDirItem(album.folderPath, album.folderName) }
+                            val dirItem = remember(album.folderPath, zone) { albumAsDirItem(album.folderPath, album.folderName) }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1557,7 +1569,10 @@ fun CategoryAlbumView(
                                             if (selecting) selection.onToggle(dirItem)
                                             else onSelectFolder(album.folderPath)
                                         },
-                                        onLongClick = { selection.onToggle(dirItem) }
+                                        onLongClick = {
+                                                        if (zone == MediaZone.LOCAL) selection.onToggle(dirItem)
+                                                        else onSelectFolder(album.folderPath)
+                                                    }
                                     )
                             ) {
                                 if (album.coverItem != null) {
@@ -1614,11 +1629,15 @@ fun CategoryAlbumView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    var albMeta by remember(album.folderPath, showHidden, metaVersion) {
-                                        mutableStateOf(FolderMetaCache.getLocal(album.folderPath, showHidden))
+                                    var albMeta by remember(album.folderPath, zone, showHidden, metaVersion) {
+                                        mutableStateOf(
+                                            if (zone == MediaZone.LOCAL) {
+                                                FolderMetaCache.getLocal(album.folderPath, showHidden)
+                                            } else null
+                                        )
                                     }
-                                    LaunchedEffect(album.folderPath, showHidden, metaVersion) {
-                                        if (albMeta == null) {
+                                    LaunchedEffect(album.folderPath, zone, showHidden, metaVersion) {
+                                        if (zone == MediaZone.LOCAL && albMeta == null) {
                                             FolderMetaCache.loadLocal(File(album.folderPath), showHidden) { albMeta = it }
                                         }
                                     }
