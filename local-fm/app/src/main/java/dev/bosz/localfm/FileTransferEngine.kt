@@ -341,6 +341,7 @@ data class TransferSummary(
     val firstErr: String,
     val processedUnits: Int,
     val deletedSafIds: Set<String> = emptySet(),
+    val removedSafOccurrenceKeys: Set<String> = emptySet(),
     val elapsedMs: Long
 )
 
@@ -882,6 +883,7 @@ object FileTransferEngine {
             class EntryTracker(
                 val localRoot: File? = null,
                 val safRoot: SafItem? = null,
+                val safTreeUri: Uri? = null,
                 val deepRootPath: String? = null,
                 val failed: AtomicBoolean = AtomicBoolean(false)
             )
@@ -898,6 +900,7 @@ object FileTransferEngine {
             val trackers = ArrayList<EntryTracker>()
             val allJobs = ArrayList<LocalTransferJob>()
             val deletedSafIds = Collections.synchronizedSet(HashSet<String>())
+            val removedSafOccurrenceKeys = Collections.synchronizedSet(HashSet<String>())
             var ok = 0
             var skipped = 0
             var fail = 0
@@ -1017,7 +1020,7 @@ object FileTransferEngine {
                             continue
                         }
                         val targetRoot = targetRootRes.getOrThrow()
-                        val tracker = EntryTracker(safRoot = sItem)
+                        val tracker = EntryTracker(safRoot = sItem, safTreeUri = entry.treeUri)
                         var scanErr: String? = null
                         val localList = ArrayList<LocalTransferJob>()
                         if (sItem.isDir) {
@@ -1208,9 +1211,15 @@ object FileTransferEngine {
                                 try {
                                     val delOk = when {
                                         tr.safRoot != null -> {
-                                            val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
-                                            if (d) deletedSafIds.add(tr.safRoot.docId)
-                                            d
+                                            val treeUri = tr.safTreeUri
+                                                ?: error("Thiếu tree URI của nguồn SAF; giữ nguyên nguồn")
+                                            TermuxSafOps.removeSafOccurrence(
+                                                appCtx, treeUri, tr.safRoot
+                                            ).getOrThrow()
+                                            removedSafOccurrenceKeys.add(
+                                                ClipboardItem.Saf(treeUri, tr.safRoot).key
+                                            )
+                                            true
                                         }
                                         tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
                                         else -> true
@@ -1249,6 +1258,7 @@ object FileTransferEngine {
                 firstErr = firstErrRef.get(),
                 processedUnits = emitter.doneItems.get(),
                 deletedSafIds = deletedSafIds,
+                removedSafOccurrenceKeys = removedSafOccurrenceKeys,
                 elapsedMs = System.currentTimeMillis() - emitter.startMs
             )
             emitter.finishAndHold(summary, onBeforeDismiss, onDone)
@@ -1276,6 +1286,7 @@ object FileTransferEngine {
             class SafEntryTracker(
                 val localRoot: File? = null,
                 val safRoot: SafItem? = null,
+                val safTreeUri: Uri? = null,
                 val deepRootPath: String? = null,
                 val failed: AtomicBoolean = AtomicBoolean(false)
             )
@@ -1319,6 +1330,7 @@ object FileTransferEngine {
             val trackers = ArrayList<SafEntryTracker>()
             val allJobs = ArrayList<SafWriteJob>()
             val deletedSafIds = Collections.synchronizedSet(HashSet<String>())
+            val removedSafOccurrenceKeys = Collections.synchronizedSet(HashSet<String>())
             var ok = 0
             var skipped = 0
             var fail = 0
@@ -1398,7 +1410,7 @@ object FileTransferEngine {
                             skipped++
                             continue
                         }
-                        val tracker = SafEntryTracker(safRoot = sItem)
+                        val tracker = SafEntryTracker(safRoot = sItem, safTreeUri = entry.treeUri)
                         val jobs = ArrayList<SafWriteJob>()
                         val prepRes = runCatching {
                             if (sItem.isDir && entry.treeUri == dest.treeUri) {
@@ -1580,9 +1592,15 @@ object FileTransferEngine {
                                 try {
                                     val delOk = when {
                                         tr.safRoot != null -> {
-                                            val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
-                                            if (d) deletedSafIds.add(tr.safRoot.docId)
-                                            d
+                                            val treeUri = tr.safTreeUri
+                                                ?: error("Thiếu tree URI của nguồn SAF; giữ nguyên nguồn")
+                                            TermuxSafOps.removeSafOccurrence(
+                                                appCtx, treeUri, tr.safRoot
+                                            ).getOrThrow()
+                                            removedSafOccurrenceKeys.add(
+                                                ClipboardItem.Saf(treeUri, tr.safRoot).key
+                                            )
+                                            true
                                         }
                                         tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
                                         else -> true
@@ -1621,6 +1639,7 @@ object FileTransferEngine {
                 firstErr = firstErrRef.get(),
                 processedUnits = emitter.doneItems.get(),
                 deletedSafIds = deletedSafIds,
+                removedSafOccurrenceKeys = removedSafOccurrenceKeys,
                 elapsedMs = System.currentTimeMillis() - emitter.startMs
             )
             emitter.finishAndHold(summary, onBeforeDismiss, onDone)
@@ -1650,6 +1669,7 @@ object FileTransferEngine {
             class DeepEntryTracker(
                 val localRoot: File? = null,
                 val safRoot: SafItem? = null,
+                val safTreeUri: Uri? = null,
                 val deepRootPath: String? = null,
                 val failed: AtomicBoolean = AtomicBoolean(false)
             )
@@ -1671,6 +1691,7 @@ object FileTransferEngine {
             val allJobs = ArrayList<DeepWriteJob>()
             val fastMovePaths = ArrayList<ClipboardItem.Deep>()
             val deletedSafIds = Collections.synchronizedSet(HashSet<String>())
+            val removedSafOccurrenceKeys = Collections.synchronizedSet(HashSet<String>())
             var ok = 0
             var skipped = 0
             var fail = 0
@@ -1798,7 +1819,7 @@ object FileTransferEngine {
 
                     is ClipboardItem.Saf -> {
                         val sItem = entry.item
-                        val tracker = DeepEntryTracker(safRoot = sItem)
+                        val tracker = DeepEntryTracker(safRoot = sItem, safTreeUri = entry.treeUri)
                         val jobs = ArrayList<DeepWriteJob>()
                         val prepRes = runCatching {
                             val (topName, topDstPath) = uniqueDeepChildPath(normDest, existingTop, sItem.name, sItem.isDir)
@@ -1961,9 +1982,15 @@ object FileTransferEngine {
                                 try {
                                     val delOk = when {
                                         tr.safRoot != null -> {
-                                            val d = TermuxSafOps.deleteItem(appCtx, tr.safRoot).isSuccess
-                                            if (d) deletedSafIds.add(tr.safRoot.docId)
-                                            d
+                                            val treeUri = tr.safTreeUri
+                                                ?: error("Thiếu tree URI của nguồn SAF; giữ nguyên nguồn")
+                                            TermuxSafOps.removeSafOccurrence(
+                                                appCtx, treeUri, tr.safRoot
+                                            ).getOrThrow()
+                                            removedSafOccurrenceKeys.add(
+                                                ClipboardItem.Saf(treeUri, tr.safRoot).key
+                                            )
+                                            true
                                         }
                                         tr.deepRootPath != null -> DeepBridgeClient.delete(tr.deepRootPath).isSuccess
                                         else -> true
@@ -2002,6 +2029,7 @@ object FileTransferEngine {
                 firstErr = firstErrRef.get(),
                 processedUnits = emitter.doneItems.get(),
                 deletedSafIds = deletedSafIds,
+                removedSafOccurrenceKeys = removedSafOccurrenceKeys,
                 elapsedMs = System.currentTimeMillis() - emitter.startMs
             )
             emitter.finishAndHold(summary, onBeforeDismiss, onDone)

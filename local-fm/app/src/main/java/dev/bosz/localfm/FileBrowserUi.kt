@@ -566,6 +566,16 @@ fun LocalFmApp(
         }
     }
 
+    fun pruneSafClipboardOccurrences(occurrenceKeys: Set<String>) {
+        if (occurrenceKeys.isEmpty()) return
+        clipboard?.let { c ->
+            val rem = c.items.filterNot {
+                it is ClipboardItem.Saf && it.key in occurrenceKeys
+            }
+            clipboard = if (rem.isEmpty()) null else c.copy(items = rem)
+        }
+    }
+
     fun pasteClipboardTo(destDir: File) {
         val clip = clipboard ?: return
         if (activeTransfer != null) return
@@ -585,6 +595,9 @@ fun LocalFmApp(
                 activeTransfer = null
                 activeTransferHandle = null
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                if (sum.removedSafOccurrenceKeys.isNotEmpty()) {
+                    pruneSafClipboardOccurrences(sum.removedSafOccurrenceKeys)
+                }
                 if (clip.mode == ClipboardMode.CUT && sum.fail == 0 && !sum.cancelled) {
                     clipboard = null
                 }
@@ -618,6 +631,9 @@ fun LocalFmApp(
                 activeTransfer = null
                 activeTransferHandle = null
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                if (sum.removedSafOccurrenceKeys.isNotEmpty()) {
+                    pruneSafClipboardOccurrences(sum.removedSafOccurrenceKeys)
+                }
                 if (clip.mode == ClipboardMode.CUT && sum.fail == 0 && !sum.cancelled) {
                     clipboard = null
                 }
@@ -701,6 +717,9 @@ fun LocalFmApp(
                 activeTransfer = null
                 activeTransferHandle = null
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
+                if (sum.removedSafOccurrenceKeys.isNotEmpty()) {
+                    pruneSafClipboardOccurrences(sum.removedSafOccurrenceKeys)
+                }
                 if (clipMode == ClipboardMode.CUT && sum.fail == 0 && !sum.cancelled) {
                     clipboard = null
                 }
