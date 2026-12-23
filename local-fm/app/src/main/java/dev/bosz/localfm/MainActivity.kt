@@ -42,10 +42,12 @@ class MainActivity : ComponentActivity() {
     companion object {
         private val uiVisible = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val TERMUX_PROBE_RESULT_ACTION = "dev.bosz.localfm.TERMUX_PROBE_RESULT"
-        private const val TERMUX_RESULT_BUNDLE_KEY = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE"
-        private const val TERMUX_RESULT_EXIT_CODE = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE_EXIT_CODE"
-        private const val TERMUX_RESULT_ERR = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE_ERR"
-        private const val TERMUX_RESULT_ERRMSG = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE_ERRMSG"
+        // Termux sends the outer result Bundle under "result".
+        // Keys inside that Bundle are the actual constant values below.
+        private const val TERMUX_RESULT_BUNDLE_KEY = "result"
+        private const val TERMUX_RESULT_EXIT_CODE = "exitCode"
+        private const val TERMUX_RESULT_ERR = "err"
+        private const val TERMUX_RESULT_ERRMSG = "errmsg"
         fun isUiVisibleNow(): Boolean = uiVisible.get()
     }
 
@@ -300,7 +302,9 @@ class MainActivity : ComponentActivity() {
     private fun loadTermuxTreeUri(): Uri? {
         val raw = prefs().getString("termux_tree_uri", null) ?: return null
         val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return null
-        val granted = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        val granted = contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        }
         return if (granted) uri else null
     }
 
@@ -355,6 +359,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshState() {
         hasStoragePerm.value = checkStoragePermission()
+        termuxTreeUri.value = loadTermuxTreeUri()
         termuxRunPermission.value = DeepBridgeClient.hasTermuxRunPermission(this)
         storageInfo.value = readStorageInfo()
     }
