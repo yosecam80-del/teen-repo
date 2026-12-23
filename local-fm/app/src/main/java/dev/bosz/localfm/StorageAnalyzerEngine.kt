@@ -61,6 +61,7 @@ data class MediaScanResult<T>(
 
 data class SyncReport(
     val localCount: Int,
+    val localComplete: Boolean,
     val safCount: Int,
     val safConnected: Boolean,
     val safComplete: Boolean,
@@ -111,7 +112,23 @@ object UnifiedIndexSync {
         onDone: ((SyncReport) -> Unit)? = null
     ) {
         if (!syncing.compareAndSet(false, true)) {
-            onProgress?.invoke("Đang đồng bộ 3 vùng, chờ hoàn tất...")
+            onProgress?.invoke("Đang có lượt đồng bộ khác chạy; lượt này chưa được thực hiện.")
+            onDone?.invoke(
+                SyncReport(
+                    localCount = RamFileIndex.count(),
+                    localComplete = false,
+                    safCount = safEntriesRef.get().size,
+                    safConnected = termuxTreeUri != null,
+                    safComplete = false,
+                    deepCount = deepEntriesRef.get().size,
+                    deepConnected = DeepBridgeClient.currentStatus().connected,
+                    deepComplete = false,
+                    prunedFts = 0,
+                    prunedOcr = 0,
+                    prunedVec = 0,
+                    elapsedMs = 0L
+                )
+            )
             return
         }
         val appCtx = context.applicationContext
@@ -127,20 +144,28 @@ object UnifiedIndexSync {
 
                 val localLatch = CountDownLatch(1)
                 var localCnt = 0
+                var localComplete = false
                 var localAlive: HashSet<String>? = null
 
-                RamFileIndex.rebuildAsync(appCtx, rootDir, force = true) { cnt, _ ->
-                    localCnt = cnt
-                    val cur = RamFileIndex.currentEntries()
-                    if (cur.isNotEmpty()) {
-                        val set = HashSet<String>(cur.size)
-                        for (e in cur) {
-                            if (!e.isDir) set.add(e.path)
+                RamFileIndex.rebuildAsync(
+                    context = appCtx,
+                    rootDir = rootDir,
+                    force = true,
+                    onDone = { _, _ -> },
+                    onScanResult = { result ->
+                        localCnt = result.count
+                        localComplete = result.complete
+                        if (result.complete) {
+                            val cur = RamFileIndex.currentEntries()
+                            val set = HashSet<String>(cur.size)
+                            for (e in cur) {
+                                if (!e.isDir) set.add(e.path)
+                            }
+                            localAlive = set
                         }
-                        localAlive = set
+                        localLatch.countDown()
                     }
-                    localLatch.countDown()
-                }
+                )
 
                 val safLatch = CountDownLatch(1)
                 var safCnt = 0
@@ -214,7 +239,7 @@ object UnifiedIndexSync {
                 var pVec = 0
                 val rootPrefix = rootDir.path.trimEnd('/') + "/"
 
-                localAlive?.let { alive ->
+                if (localComplete) localAlive?.let { alive ->
                     if (alive.isNotEmpty()) {
                         pFts += ftsDb.pruneMissingPaths(rootPrefix, alive)
                         pOcr += ocrDb.pruneMissingPaths(rootPrefix, alive)
@@ -249,6 +274,7 @@ object UnifiedIndexSync {
                 onDone?.invoke(
                     SyncReport(
                         localCount = localCnt,
+                        localComplete = localComplete,
                         safCount = safCnt,
                         safConnected = termuxTreeUri != null,
                         safComplete = safComplete,
@@ -860,6 +886,7 @@ data class StorageSnapshot(
     val freeBytes: Long,
     val usedBytes: Long,
     val scannedLocalBytes: Long,
+    val localComplete: Boolean,
     val deepBytes: Long,
     val deepIncluded: Boolean,
     val termuxBytes: Long,
@@ -960,7 +987,8 @@ object StorageAnalyzerEngine {
         context: Context,
         rootDir: File,
         deepIncluded: Boolean,
-        termuxIncluded: Boolean
+        termuxIncluded: Boolean,
+        localComplete: Boolean = RamFileIndex.lastScanReport()?.complete == true
     ): StorageSnapshot {
         val t0 = System.currentTimeMillis()
         RamFileIndex.ensureLoadedFromDisk(context)
@@ -1269,6 +1297,7 @@ object StorageAnalyzerEngine {
             freeBytes = freeBytes,
             usedBytes = usedBytes,
             scannedLocalBytes = scannedLocalBytes,
+            localComplete = localComplete,
             deepBytes = deepBytes,
             deepIncluded = deepIncluded,
             termuxBytes = termuxBytes,

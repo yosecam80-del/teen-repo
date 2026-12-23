@@ -43,6 +43,13 @@ data class RamIndexEntry(
  * So muc luc nong trong RAM + chup nhi phan tren dia (search_index_v1.bin).
  * Quet da luong 8 luong song song tren Dimensity 9400+ giam thoi gian quet 17k thu muc tu 70s xuong ~2-3s.
  */
+data class IndexScanReport(
+    val count: Int,
+    val elapsedMs: Long,
+    val complete: Boolean,
+    val error: String? = null
+)
+
 object RamFileIndex {
     private const val MAGIC = 0x4C464D31 // "LFM1"
     private const val SNAPSHOT_NAME = "search_index_v1.bin"
@@ -52,6 +59,7 @@ object RamFileIndex {
     private val lastBuiltMs = AtomicLong(0L)
     private val building = AtomicBoolean(false)
     private val snapshotLoaded = AtomicBoolean(false)
+    private val lastScanReportRef = AtomicReference<IndexScanReport?>(null)
 
     private val scanPool = Executors.newFixedThreadPool(SCAN_THREADS) { r ->
         Thread(r, "lfm-idx-scan").apply { isDaemon = true }
@@ -61,6 +69,7 @@ object RamFileIndex {
     fun count(): Int = entriesRef.get().size
     fun isBuilding(): Boolean = building.get()
     fun lastBuildTime(): Long = lastBuiltMs.get()
+    fun lastScanReport(): IndexScanReport? = lastScanReportRef.get()
 
     private fun snapshotFile(context: Context): File =
         File(context.filesDir, SNAPSHOT_NAME)
@@ -133,18 +142,34 @@ object RamFileIndex {
         context: Context,
         rootDir: File,
         force: Boolean = false,
-        onDone: ((Int, Long) -> Unit)? = null
+        onDone: ((Int, Long) -> Unit)? = null,
+        onScanResult: ((IndexScanReport) -> Unit)? = null
     ) {
         val now = System.currentTimeMillis()
         if (!force && entriesRef.get().isNotEmpty() && (now - lastBuiltMs.get()) < 180_000L) {
+            val report = lastScanReportRef.get() ?: IndexScanReport(
+                entriesRef.get().size, 0L, false,
+                "Snapshot cũ chưa có bằng chứng scan đầy đủ."
+            )
+            onScanResult?.invoke(report)
             onDone?.invoke(entriesRef.get().size, 0L)
             return
         }
-        if (!building.compareAndSet(false, true)) return
+        if (!building.compareAndSet(false, true)) {
+            val report = IndexScanReport(
+                entriesRef.get().size, 0L, false,
+                "Một lượt xây dựng chỉ mục LOCAL khác đang chạy."
+            )
+            onScanResult?.invoke(report)
+            onDone?.invoke(entriesRef.get().size, 0L)
+            return
+        }
 
         val appCtx = context.applicationContext
         Thread({
             val t0 = System.currentTimeMillis()
+            var scanComplete = true
+            var scanError: String? = null
             try {
                 val rootPath = rootDir.path.trimEnd('/')
                 val skipData = "$rootPath/Android/data"
@@ -199,7 +224,13 @@ object RamFileIndex {
                                                 queue.addLast(f to hidden)
                                             }
                                         }
+                                    } else {
+                                        scanComplete = false
+                                        scanError = scanError ?: "Không liệt kê được thư mục: ${dir.path}"
                                     }
+                                } catch (t: Throwable) {
+                                    scanComplete = false
+                                    scanError = scanError ?: "Lỗi đọc ${dir.path}: ${t.message ?: t.javaClass.simpleName}"
                                 } finally {
                                     activeTasks.decrementAndGet()
                                 }
@@ -211,6 +242,20 @@ object RamFileIndex {
                 }
 
                 latch.await()
+                if (!scanComplete) {
+                    val elapsed = System.currentTimeMillis() - t0
+                    val report = IndexScanReport(
+                        entriesRef.get().size,
+                        elapsed,
+                        false,
+                        scanError ?: "Scan LOCAL chưa hoàn tất."
+                    )
+                    lastScanReportRef.set(report)
+                    onScanResult?.invoke(report)
+                    onDone?.invoke(report.count, report.elapsedMs)
+                    return@Thread
+                }
+
                 val total = workerResults.sumOf { it.size }
                 val merged = ArrayList<RamIndexEntry>(total)
                 for (part in workerResults) merged.addAll(part)
@@ -220,8 +265,25 @@ object RamFileIndex {
                 lastBuiltMs.set(finishedAt)
                 FolderMetaCache.rebuildFromRamIndex(merged)
                 saveSnapshotToDisk(appCtx, merged, finishedAt)
-                onDone?.invoke(merged.size, finishedAt - t0)
-            } catch (_: Throwable) {
+                val report = IndexScanReport(
+                    merged.size,
+                    finishedAt - t0,
+                    true,
+                    null
+                )
+                lastScanReportRef.set(report)
+                onScanResult?.invoke(report)
+                onDone?.invoke(merged.size, report.elapsedMs)
+            } catch (t: Throwable) {
+                val report = IndexScanReport(
+                    entriesRef.get().size,
+                    System.currentTimeMillis() - t0,
+                    false,
+                    t.message ?: t.javaClass.simpleName
+                )
+                lastScanReportRef.set(report)
+                onScanResult?.invoke(report)
+                onDone?.invoke(report.count, report.elapsedMs)
             } finally {
                 building.set(false)
             }

@@ -643,3 +643,19 @@ Ràng buộc:
 3. Không giả lập queue, lịch sử hoặc retry nếu engine chưa cung cấp dữ liệu và API tương ứng.
 4. Chưa thay đổi source ở checkpoint này. Chờ duyệt phạm vi triển khai tiếp theo.
 
+## Storage Analyzer — scan completeness correction — 20261223T183716Z-14073
+
+- Cloud baseline: `main @ a5c10d31e2c6ecf96965c511ff12d82cb4a27e45`.
+- `SearchIndexStore.kt`: bổ sung báo cáo completeness riêng, giữ nguyên callback cũ; lỗi liệt kê/worker không được publish chỉ mục quét dở.
+- `UnifiedIndexSync`: nhận trạng thái LOCAL scan; chỉ prune dữ liệu LOCAL khi scan hoàn tất; busy trả callback trạng thái chưa hoàn tất.
+- `StorageSnapshot`: có cờ `localComplete`; UI phân biệt vùng đã kết nối với vùng đã quét hoàn chỉnh.
+- Duplicate UI: không tự chọn bản để xóa; phạm vi LOCAL được ghi rõ; nút xóa yêu cầu kết quả scan và không có tác vụ đang chạy.
+- Search callback compatibility: giữ `onDone((Int, Long))`; callback completeness là tham số bổ sung.
+- `SearchIndexStore.kt` SHA-256: `ab8d15f0d97d670a35da52c4d33be61fd66187a433d81c448be78d1c47c63b53`.
+- `StorageAnalyzerEngine.kt` SHA-256: `d28e05479385b7d8a3d69deecb2c8747ded6ebe3c7ab8192461ffcb4f7172a3f`.
+- `StorageAnalyzerUi.kt` SHA-256: `8918cb0d766182d57c198cd19e85612ca21c1ea23c9e44d4aefaff28b17965e8`.
+- `artifacts/build.sh` SHA-256 trước/sau: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e` / `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Source mutation: **PASS**.
+- Release build/install: **FAIL**, exit `1`.
+- Runtime chức năng Analyzer sau mutation: **UNKNOWN**, chờ kiểm tra trực tiếp trên thiết bị.
+- Reorg stale-preview/undo và duplicate scan failure classification chưa được sửa trong checkpoint này; không được coi là PASS.

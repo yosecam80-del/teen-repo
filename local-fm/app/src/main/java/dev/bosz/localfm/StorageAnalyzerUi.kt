@@ -128,8 +128,9 @@ fun StorageAnalyzerScreen(
             val snap = StorageAnalyzerEngine.buildSnapshotFromCurrentData(
                 context = context,
                 rootDir = rootDir,
-                deepIncluded = deepConnected && UnifiedIndexSync.currentDeepEntries().isNotEmpty(),
-                termuxIncluded = termuxTreeUri != null && UnifiedIndexSync.currentSafEntries().isNotEmpty()
+                deepIncluded = lastSyncReport?.deepComplete == true,
+                termuxIncluded = lastSyncReport?.safComplete == true,
+                localComplete = RamFileIndex.lastScanReport()?.complete == true
             )
             mainHandler.post {
                 applySnapshot(snap)
@@ -150,8 +151,9 @@ fun StorageAnalyzerScreen(
                 val snap = StorageAnalyzerEngine.buildSnapshotFromCurrentData(
                     context = context,
                     rootDir = rootDir,
-                    deepIncluded = rep.deepConnected,
-                    termuxIncluded = rep.safConnected
+                    deepIncluded = rep.deepComplete,
+                    termuxIncluded = rep.safComplete,
+                    localComplete = rep.localComplete
                 )
                 mainHandler.post {
                     lastSyncReport = rep
@@ -185,13 +187,8 @@ fun StorageAnalyzerScreen(
                     dupGroups = groups
                     dupScanned = true
                     busyMessage = null
-                    val autoSel = HashSet<String>()
-                    for (g in groups) {
-                        g.files.forEachIndexed { idx, entry ->
-                            if (idx != g.recommendedKeepIndex) autoSel.add(entry.path)
-                        }
-                    }
-                    selectedDupPaths = autoSel
+                    // Không tự chọn mục xóa; người vận hành phải chọn rõ từng bản.
+                    selectedDupPaths = emptySet()
                     val waste = groups.sumOf { it.wastedBytes }
                     dupStatus = if (groups.isEmpty()) {
                         "Không phát hiện tệp trùng lặp nào (${ms}ms)"
@@ -405,13 +402,14 @@ fun StorageAnalyzerScreen(
                                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
-                            if (!snap.deepIncluded || !snap.termuxIncluded) {
+                            if (!snap.localComplete || !snap.deepIncluded || !snap.termuxIncluded) {
                                 val missing = buildList {
-                                    if (!snap.deepIncluded) add("Vùng sâu (Android/data+obb)")
-                                    if (!snap.termuxIncluded) add("Termux ~/")
+                                    if (!snap.localComplete) add("LOCAL chưa xác nhận đầy đủ")
+                                    if (!snap.deepIncluded) add("DEEP chưa xác nhận đầy đủ")
+                                    if (!snap.termuxIncluded) add("TERMUX chưa xác nhận đầy đủ")
                                 }.joinToString(", ")
                                 Text(
-                                    "Chưa cộng: $missing (chưa nối hoặc chưa bấm Đồng bộ 3 vùng)",
+                                    "Dữ liệu chưa đủ để kết luận toàn vùng: $missing",
                                     color = AzAmber,
                                     fontSize = 10.5.sp
                                 )
@@ -662,6 +660,7 @@ fun StorageAnalyzerScreen(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Text("Phạm vi: LOCAL בלבד • không quét TERMUX/DEEP.", color = AzTextSub, fontSize = 10.5.sp)
                         Text(dupStatus, color = AzTextMain, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
@@ -682,7 +681,10 @@ fun StorageAnalyzerScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (selectedDupPaths.isNotEmpty()) Color(0xFF7F1D1D) else AzTileBg)
                                     .border(0.8.dp, if (selectedDupPaths.isNotEmpty()) AzDanger else AzBorder, RoundedCornerShape(8.dp))
-                                    .clickable(enabled = selectedDupPaths.isNotEmpty()) { confirmDupDelete = true }
+                                    .clickable(
+                                        enabled = selectedDupPaths.isNotEmpty() &&
+                                            dupScanned && busyMessage == null
+                                    ) { confirmDupDelete = true }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
