@@ -312,12 +312,21 @@ Các phát hiện chính:
 ### 14.5. Trạng thái và điểm dừng
 
 - Kiến trúc UI/UX 18 trang: APPROVED.
-- Ghi neo kiến trúc vào hai sổ: đang thực hiện tại Local; chờ output Termux để xác nhận.
-- Source implementation 18 trang: NOT STARTED / chưa có bằng chứng triển khai.
-- Runtime UI/UX: UNKNOWN.
-- Release build sau thay đổi UI: chưa thực hiện.
-- Không có source mutation nào được xác nhận bởi checkpoint này.
+- Navigation foundation: SOURCE MUTATION PASS theo output Termux ngày 2026-12-23.
+- Phạm vi source đã sửa: chỉ `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`.
+- Local source SHA-256 sau mutation: `e8358d6f0658e81cbed8524ad067b7b5aff82f858b3b57594b34c710d41d0e5d`.
+- Local Git diff được báo cáo: 282 dòng thêm, 6 dòng xóa; `git diff --check` không báo lỗi.
+- Cloud sync: người vận hành xác nhận push thành công tại `main @ 84cc562f484a6ea5649aec2f39dfe23b8ddffec8`.
+- Cloud `FileBrowserUi.kt` blob SHA tại commit trên: `7517391537823d40a0759e14afdc2f9f14526d26`.
+- Source implementation giai đoạn 1: đã có thay đổi điều hướng 5 tab, bộ chọn vùng Explorer/Media, Tools sub-navigation và Transfer Center hiển thị trạng thái transfer hiện hành.
+- Transfer Center chưa có queue/history/retry độc lập; không giả lập các năng lực engine chưa cung cấp.
+- Compile Kotlin/Compose: UNKNOWN, chưa có output build sau mutation.
+- Release build và hậu kiểm APK: UNKNOWN, chưa thực hiện sau mutation.
+- Runtime UI/navigation: UNKNOWN, chưa có bằng chứng chạy và kiểm thử trên thiết bị.
+- Nghiệm thu giai đoạn 1: CHƯA PASS; source mutation không thay thế compile và runtime verification.
 
-**Bước tiếp theo sau khi neo được xác nhận:** bắt đầu giai đoạn 1 — Navigation foundation. Không khảo sát lại source đã có đủ bằng chứng nếu Cloud snapshot không đổi; chỉ cập nhật phần source liên quan trực tiếp tới phạm vi giai đoạn và kiểm tra Local runtime/build khi cần.
+**Bước tiếp theo:** kiểm tra compile bằng build contract hiện có; giữ nguyên build script, Gradle, signing và toolchain. Chỉ chuyển sang giai đoạn 2 sau khi xử lý kết quả compile và xác định rõ trạng thái giai đoạn 1.
+
+<!-- BOSZ-UIUX-18PAGES-PROGRESS:END -->cal runtime/build khi cần.
 
 <!-- BOSZ-UIUX-18PAGES-PROGRESS:END -->
