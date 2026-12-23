@@ -559,3 +559,12 @@ Ràng buộc:
 - Backup session: `/data/data/com.termux/files/home/None/backup/local-fm/20261223T172602Z-13106`.
 - Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261223T172602Z-13106/release-install.log`.
 - Chỉ kết luận nghiệm thu runtime theo output và kiểm tra trực tiếp của người vận hành; build/install không thay thế kiểm thử hành vi Search.
+
+## Unified Search Stage 4A — occurrence-aware mutation — 20261223T173833Z-18479
+
+- Direct inline mutation; no patcher script saved.
+- Source mutation: **FAIL:1**.
+- Release build/install: **SKIPPED**.
+- Scope: SAF occurrence identity, parent-graph target ancestry, content-index fan-out, one indexing pass per document identity and parent-context propagation.
+- Build script, Gradle configuration, signing and toolchain were not intentionally modified.
+- Runtime Search behavior remains unaccepted until tested on-device.
