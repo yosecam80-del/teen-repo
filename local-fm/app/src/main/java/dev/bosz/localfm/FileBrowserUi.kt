@@ -67,6 +67,7 @@ private object BgRunner {
 private val LocalMediaOpener = staticCompositionLocalOf<(FileItem, List<FileItem>) -> Unit> { { _, _ -> } }
 
 private enum class ViewMode { HOME, SINGLE, CATEGORY, DUAL, TERMUX, DEEP, WHITELIST, SEARCH, ANALYZER, AI_HUB }
+private enum class MainTab { HOME, EXPLORER, MEDIA, TRANSFER, TOOLS }
 
 private val LocalArchiveOpener = compositionLocalOf<(File) -> Unit> { {} }
 
@@ -118,6 +119,7 @@ fun LocalFmApp(
     var showSortDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showNavMenu by remember { mutableStateOf(false) }
+    var showTransferCenter by remember { mutableStateOf(false) }
     var showPermissionDashboard by remember { mutableStateOf(false) }
     var showDisplayDialog by remember { mutableStateOf(false) }
     var mediaDisplayMode by remember { mutableStateOf(DisplayMode.GRID_MEDIUM) }
@@ -241,6 +243,13 @@ fun LocalFmApp(
     var activeTransfer by remember { mutableStateOf<TransferProgress?>(null) }
     var activeTransferHandle by remember { mutableStateOf<TransferHandle?>(null) }
     var metaVersion by remember { mutableStateOf(0) }
+    val selectedMainTab = when {
+        showTransferCenter -> MainTab.TRANSFER
+        showPermissionDashboard || mode == ViewMode.AI_HUB || mode == ViewMode.ANALYZER || mode == ViewMode.WHITELIST -> MainTab.TOOLS
+        mode == ViewMode.HOME -> MainTab.HOME
+        mode == ViewMode.CATEGORY -> MainTab.MEDIA
+        else -> MainTab.EXPLORER
+    }
 
     // Tự bỏ chọn khi chuyển sang thư mục, vùng, chế độ xem hoặc chế độ hiển thị tệp ẩn
     LaunchedEffect(mode, singlePane.dir.path, leftPane.dir.path, rightPane.dir.path, selectedCategoryFolder, showHidden, activeMediaZone, activeCategory) {
@@ -1050,7 +1059,11 @@ fun LocalFmApp(
         }
     }
 
-    BackHandler(enabled = selectedPaths.isNotEmpty() || showPermissionDashboard || mode != ViewMode.HOME) {
+    BackHandler(enabled = selectedPaths.isNotEmpty() || showPermissionDashboard || showTransferCenter || mode != ViewMode.HOME) {
+        if (showTransferCenter) {
+            showTransferCenter = false
+            return@BackHandler
+        }
         if (showPermissionDashboard) {
             showPermissionDashboard = false
             return@BackHandler
@@ -1547,6 +1560,101 @@ fun LocalFmApp(
             }
         }
 
+        // Điều hướng theo ngữ cảnh: vùng Explorer / Media / nhóm Tools.
+        if (!showTransferCenter) {
+            when {
+                mode == ViewMode.SINGLE || mode == ViewMode.DUAL || mode == ViewMode.TERMUX || mode == ViewMode.DEEP -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ModeChip("LOCAL", mode == ViewMode.SINGLE || mode == ViewMode.DUAL) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.SINGLE
+                            loadSingle(root)
+                        }
+                        ModeChip("TERMUX", mode == ViewMode.TERMUX) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.TERMUX
+                        }
+                        ModeChip("DEEP", mode == ViewMode.DEEP) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.DEEP
+                        }
+                        ModeChip("2 PANE", mode == ViewMode.DUAL) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.DUAL
+                        }
+                    }
+                }
+                mode == ViewMode.CATEGORY -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ModeChip("LOCAL", activeMediaZone == MediaZone.LOCAL) {
+                            activeCategory?.let {
+                                loadCategory(it, MediaZone.LOCAL, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                            }
+                        }
+                        ModeChip("TERMUX", activeMediaZone == MediaZone.TERMUX) {
+                            activeCategory?.let {
+                                loadCategory(it, MediaZone.TERMUX, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                            }
+                        }
+                        ModeChip("DEEP", activeMediaZone == MediaZone.DEEP) {
+                            activeCategory?.let {
+                                loadCategory(it, MediaZone.DEEP, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
+                            }
+                        }
+                        Text(
+                            text = activeCategory?.label ?: "Media",
+                            color = TextSub,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                mode == ViewMode.AI_HUB || mode == ViewMode.ANALYZER || mode == ViewMode.WHITELIST || showPermissionDashboard -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ModeChip("AI HUB", mode == ViewMode.AI_HUB) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.AI_HUB
+                        }
+                        ModeChip("ANALYZER", mode == ViewMode.ANALYZER) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.ANALYZER
+                        }
+                        ModeChip("WHITELIST", mode == ViewMode.WHITELIST) {
+                            showPermissionDashboard = false
+                            mode = ViewMode.WHITELIST
+                        }
+                        ModeChip("PERMISSIONS", showPermissionDashboard) {
+                            showPermissionDashboard = true
+                            onRefreshPermissions()
+                        }
+                        ModeChip("STUDIO", false) {
+                            showPermissionDashboard = false
+                            mediaStudioReq = emptyList<File>() to MediaStudioTab.EXTRACT_MP3
+                        }
+                        ModeChip("BACKUP", false) {
+                            showPermissionDashboard = false
+                            showDataBackupDialog = true
+                        }
+                        ModeChip("SETTINGS", false) {
+                            onOpenDefaultAppSettings()
+                        }
+                    }
+                }
+            }
+        }
+
         // Thanh thao tác Chọn nhiều (hiện khi nhấn giữ để tích chọn)
         if (selectedPaths.isNotEmpty()) {
             Column(
@@ -1798,6 +1906,13 @@ fun LocalFmApp(
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (showTransferCenter) {
+                TransferCenterPanel(
+                    progress = activeTransfer,
+                    clipboardCount = clipboard?.items?.size ?: 0,
+                    onCancel = { activeTransferHandle?.cancel() }
+                )
+            } else {
             when (mode) {
                 ViewMode.HOME -> HomeDashboard(
                     storage = storage,
@@ -2212,6 +2327,7 @@ fun LocalFmApp(
                     )
                 }
             }
+            }
             if (showPermissionDashboard) {
                 PermissionDashboardScreen(
                     modifier = Modifier.fillMaxSize(),
@@ -2229,6 +2345,90 @@ fun LocalFmApp(
                     onRefresh = onRefreshPermissions,
                     onBack = { showPermissionDashboard = false }
                 )
+            }
+        }
+
+        // Global bottom navigation: 5 điểm vào chính.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CardDark)
+                .padding(horizontal = 3.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val navItems = listOf(
+                Triple("⌂", "Home", MainTab.HOME),
+                Triple("▤", "Explorer", MainTab.EXPLORER),
+                Triple("▧", "Media", MainTab.MEDIA),
+                Triple("⇄", "Transfer", MainTab.TRANSFER),
+                Triple("⚙", "Tools", MainTab.TOOLS)
+            )
+            navItems.forEach { (glyph, label, tab) ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selectedMainTab == tab) CardAlt else Color.Transparent)
+                        .clickable {
+                            when (tab) {
+                                MainTab.HOME -> {
+                                    showTransferCenter = false
+                                    showPermissionDashboard = false
+                                    mode = ViewMode.HOME
+                                }
+                                MainTab.EXPLORER -> {
+                                    showTransferCenter = false
+                                    showPermissionDashboard = false
+                                    if (mode != ViewMode.SINGLE && mode != ViewMode.DUAL &&
+                                        mode != ViewMode.TERMUX && mode != ViewMode.DEEP) {
+                                        mode = ViewMode.SINGLE
+                                        loadSingle(root)
+                                    }
+                                }
+                                MainTab.MEDIA -> {
+                                    showTransferCenter = false
+                                    showPermissionDashboard = false
+                                    if (mode != ViewMode.CATEGORY) {
+                                        mode = ViewMode.CATEGORY
+                                        loadCategory(
+                                            activeCategory ?: MediaCategory.IMAGES,
+                                            activeMediaZone,
+                                            termuxTreeUri = termuxTreeUri,
+                                            deepConnected = deepConnected
+                                        )
+                                    }
+                                }
+                                MainTab.TRANSFER -> {
+                                    showPermissionDashboard = false
+                                    showTransferCenter = true
+                                }
+                                MainTab.TOOLS -> {
+                                    showTransferCenter = false
+                                    showPermissionDashboard = false
+                                    mode = ViewMode.AI_HUB
+                                }
+                            }
+                        }
+                        .padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = glyph,
+                        color = if (selectedMainTab == tab) AccentBlue else TextSub,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = label,
+                        color = if (selectedMainTab == tab) TextMain else TextSub,
+                        fontSize = 9.sp,
+                        fontWeight = if (selectedMainTab == tab) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
@@ -2683,11 +2883,13 @@ fun LocalFmApp(
         )
     }
 
-    // Full-screen Transfer Progress Overlay (lam mo nen phia sau + lo xo + chot 100%)
-    TransferProgressOverlay(
-        progress = activeTransfer,
-        onCancel = { activeTransferHandle?.cancel() }
-    )
+    // Overlay tiến độ cũ được nhường chỗ khi đang xem Transfer Center.
+    if (!showTransferCenter) {
+        TransferProgressOverlay(
+            progress = activeTransfer,
+            onCancel = { activeTransferHandle?.cancel() }
+        )
+    }
 
     // Full-screen Media Viewer Overlay
     mediaSession?.let { sess ->
@@ -2859,6 +3061,80 @@ private fun FileListRow(
                 fontSize = if (compact) 13.sp else 16.sp,
                 fontWeight = FontWeight.Bold
             )
+        }
+    }
+}
+
+@Composable
+private fun TransferCenterPanel(
+    progress: TransferProgress?,
+    clipboardCount: Int,
+    onCancel: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardDark)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Transfer Center", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        if (progress == null) {
+            Text("Hiện không có tác vụ chuyển dữ liệu đang chạy.", color = TextSub, fontSize = 13.sp)
+            Text("Khay nhớ tạm: $clipboardCount mục", color = TextMain, fontSize = 13.sp)
+            Text(
+                "Trang này hiển thị trạng thái tác vụ đang chạy; engine hiện chưa cung cấp hàng đợi, lịch sử hoặc retry.",
+                color = TextSub,
+                fontSize = 11.sp
+            )
+        } else {
+            val fraction = if (progress.totalBytes > 0L) {
+                (progress.doneBytes.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else if (progress.totalItems > 0) {
+                (progress.doneItems.toFloat() / progress.totalItems.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            Text(progress.destLabel, color = AccentBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (progress.scanning) "Đang quét dữ liệu…" else progress.currentItem,
+                color = TextMain,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CardAlt)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .background(AccentBlue)
+                )
+            }
+            Text(
+                "${progress.doneItems}/${progress.totalItems} mục • ${FileOps.formatSize(progress.doneBytes)} / ${FileOps.formatSize(progress.totalBytes)}",
+                color = TextMain,
+                fontSize = 12.sp
+            )
+            Text(
+                "Tốc độ: ${FileOps.formatSize(progress.speedBytesPerSec)}/s • ${"%.1f".format(progress.itemsPerSec)} mục/s • ${progress.activeThreads} luồng",
+                color = TextSub,
+                fontSize = 11.sp
+            )
+            if (progress.doneMessage.isNotBlank()) {
+                Text(progress.doneMessage, color = TextSub, fontSize = 11.sp)
+            }
+            Button(
+                onClick = onCancel,
+                enabled = !progress.cancelling && !progress.finished
+            ) {
+                Text(if (progress.cancelling) "Đang hủy…" else "Hủy tác vụ")
+            }
         }
     }
 }
