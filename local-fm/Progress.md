@@ -531,3 +531,11 @@ Ràng buộc:
 
 **Trạng thái hiện tại:** Per-zone Media đã có bằng chứng build/install PASS và xác nhận trực quan hiển thị ảnh TERMUX/DEEP PASS trong phạm vi nêu trên. Các trường hợp scan chưa được kiểm thử riêng vẫn giữ trạng thái UNKNOWN.
 
+
+## Unified Search Stage 4A — execution checkpoint — 20261223T171328Z-7037
+
+- Patcher execution: **FAIL:1**.
+- Release build/install: **SKIPPED**.
+- Patcher baseline: `20261223T170638Z-3967`.
+- Scope: SearchEngine SAF occurrence identity, parent ancestry, content-index fan-out and all surveyed SearchTarget SAF call-sites.
+- Source/runtime acceptance: chỉ xác nhận theo kết quả patcher và build/install của session này; không suy rộng ngoài bằng chứng.
