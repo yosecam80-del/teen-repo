@@ -288,3 +288,208 @@ Các mô hình miền trong tài liệu này mô tả kiến trúc đích và ng
 Source code là hiện thực cụ thể tại từng snapshot. Một kiểu dữ liệu đã xuất hiện trong source không đồng nghĩa mọi call-site đã tuân theo đầy đủ hợp đồng kiến trúc tương ứng.
 
 Các khác biệt giữa mô hình thiết kế và source được ghi nhận trong `Progress.md` dưới dạng lịch sử tiến hóa và khoảng cách kiến trúc. Những khác biệt đó không được diễn giải thành trạng thái runtime đã kiểm chứng.
+
+<!-- BOSZ-UIUX-18PAGES:START -->
+## 13. Kiến trúc UI/UX mục tiêu — 18 trang đã được Bosz duyệt
+
+### 13.1. Mục tiêu
+
+Tổ chức Local FM thành một ứng dụng quản lý thống nhất ba vùng dữ liệu LOCAL, TERMUX và DEEP, với 18 trang chức năng có trách nhiệm rõ ràng. Trải nghiệm điều hướng thống nhất nhưng mỗi vùng vẫn giữ cơ chế truy cập, quyền và ngữ nghĩa dữ liệu riêng.
+
+Đây là kiến trúc UI/UX mục tiêu đã được Bosz duyệt ngày 2026-12-23. Nội dung này mô tả đích thiết kế, không xác nhận rằng source hoặc runtime đã triển khai xong.
+
+### 13.2. Điều hướng toàn cục
+
+Thanh điều hướng chính có đúng 5 tab:
+
+1. **Home** — trang tổng quan.
+2. **Explorer** — duyệt và quản lý dữ liệu.
+3. **Media** — quản lý nội dung đa phương tiện.
+4. **Transfer** — điều phối chuyển dữ liệu.
+5. **Tools** — tập hợp công cụ chuyên sâu.
+
+Không đưa cả 18 trang lên thanh điều hướng dưới. Các trang con được mở từ tab tương ứng.
+
+Search luôn hiện diện ở header để truy cập nhanh. Explorer và Media có bộ chọn vùng LOCAL / TERMUX / DEEP. Chuyển trang phải giữ đúng ngữ cảnh cần thiết, không làm mất trạng thái thao tác đang diễn ra.
+
+### 13.3. Nhóm A — Data Management (4 trang)
+
+**1. Home Dashboard**
+- Header ứng dụng và tìm kiếm.
+- Trạng thái ba vùng, dung lượng và tình trạng kết nối.
+- Recent files, recent tasks và hoạt động gần đây.
+- Quick tools và điểm truy cập nhanh tới chức năng chính.
+
+**2. LOCAL Explorer**
+- Breadcrumb, tìm kiếm, lọc, sắp xếp và đổi kiểu hiển thị.
+- Danh sách/grid, chọn nhiều và thanh hành động theo ngữ cảnh.
+- Details sheet và thao tác hàng loạt.
+- Sử dụng FileOps và quyền lưu trữ Android phù hợp.
+
+**3. TERMUX Explorer**
+- Trạng thái kết nối và SAF tree.
+- Breadcrumb theo quan hệ tài liệu do provider cung cấp.
+- Danh sách tài liệu, thao tác provider-aware và trạng thái quyền/lỗi.
+- Không suy diễn filesystem path từ documentId opaque.
+
+**4. DEEP Explorer**
+- Trạng thái Deep Bridge.
+- Các vùng Android/data và Android/obb.
+- Danh sách, chọn nhiều và thao tác hàng loạt.
+- Hiển thị rõ trạng thái bridge khả dụng, mất kết nối hoặc lỗi.
+
+### 13.4. Nhóm B — Per-zone Media (3 trang)
+
+**5. LOCAL Media**
+- Ảnh, video, audio theo tab.
+- Album, thư mục, timeline và grid.
+- Chọn nhiều, mở Media Studio và Media Viewer.
+- Truy cập dữ liệu theo cơ chế LOCAL.
+
+**6. TERMUX Media**
+- Media trong SAF scope được cấp.
+- Album và occurrence theo provider.
+- Trạng thái quyền đọc, lỗi truy cập và thao tác phù hợp với SAF.
+- Không đánh đồng document identity với occurrence.
+
+**7. DEEP Media**
+- Quét Media trong vùng DEEP.
+- Nhóm nội dung, thumbnail và metadata.
+- Viewer, chọn nhiều và chuyển dữ liệu.
+- Phụ thuộc trạng thái Deep Bridge.
+
+Ba trang Media là ba trải nghiệm theo vùng, không phải ba nhãn hiển thị trên cùng một luồng truy cập không phân biệt.
+
+### 13.5. Nhóm C — Search & Coordination (3 trang)
+
+**8. Unified Search**
+- Search bar, chọn vùng, bộ lọc và nhóm kết quả.
+- Hợp nhất metadata, FTS, OCR, ASR và semantic search.
+- Thể hiện nguồn/provenance của kết quả.
+- Hỗ trợ chọn nhiều và chuyển tới đúng vị trí dữ liệu.
+
+**9. Storage Analyzer**
+- Toàn cảnh dung lượng ba vùng.
+- Phân bố loại tệp, tệp lớn, rác và dữ liệu trùng.
+- Dry-run, xem trước thao tác, tái tổ chức và undo.
+- Xóa dữ liệu phải có preview và xác nhận đúng phạm vi.
+
+**10. Transfer Center**
+- Chọn nguồn, đích và kiểu copy/cut/move.
+- Queue nhiều mục, tiến độ từng mục và tổng tiến độ.
+- Phân loại thành công, bỏ qua và lỗi.
+- Retry có kiểm soát, hủy và xem kết quả.
+- Bảo toàn ngữ nghĩa transfer của từng vùng; không đồng nhất delete document với remove occurrence.
+
+### 13.6. Nhóm D — Advanced Tools (8 trang)
+
+**11. AI Hub**
+- Các tab Vision, Audio và Vector.
+- Trạng thái model, model đang hoạt động và tải model.
+- Thư mục model, cấu hình video frame depth và ngôn ngữ ASR.
+- Vector stores, RAM và điều khiển tiến trình index.
+
+**12. Whitelist**
+- Dữ liệu quan trọng được nhóm theo vùng.
+- Chọn nhiều, loại trừ và khôi phục.
+- Tìm kiếm, mở nguồn gốc và thao tác theo loại dữ liệu.
+- Tách QR Drop thành trang riêng.
+
+**13. Archive**
+- Compress, extract và browse archive.
+- Định dạng, mức nén, AES-256 và password.
+- Xử lý conflict, extract từng mục.
+- Tiến độ và hủy tác vụ.
+
+**14. Media Studio**
+- Các tab Image, Audio và Video.
+- Đầu vào hàng loạt, điều khiển chỉnh sửa.
+- Chất lượng và cấu hình đầu ra.
+- Preview, tiến độ và kết quả xử lý.
+
+**15. Document Studio**
+- Viewer/editor theo loại tài liệu.
+- Trạng thái lưu, find/replace.
+- Điều hướng trang PDF.
+- Hỗ trợ các định dạng Office và nội dung văn bản theo năng lực hiện có.
+
+**16. Web Runner**
+- Địa chỉ web cục bộ hoặc ZIP.
+- WebView, reload và trạng thái trang.
+- Console log, lọc lỗi và thử nghiệm JavaScript.
+
+**17. QR Drop**
+- Trạng thái server, QR, địa chỉ và PIN.
+- Quản lý receiver, chọn network.
+- Queue upload/download.
+- Lifecycle server được quản lý độc lập với Whitelist.
+
+**18. Permissions & Connections**
+- LOCAL All Files Access.
+- TERMUX SAF, RUN_COMMAND và allow-external-apps.
+- DEEP Bridge state.
+- Refresh, kiểm tra và hướng dẫn xử lý sự cố.
+
+### 13.7. Hợp đồng trải nghiệm xuyên suốt
+
+Mỗi tính năng phải đồng thời đạt đủ năm tiêu chí đã chốt tại mục 1.1:
+- Nhanh.
+- Chính xác.
+- Mượt.
+- Thông minh.
+- Chất lượng cao.
+
+Không dùng kết quả tốt của một tính năng để bù cho tiêu chí chưa đạt ở tính năng khác.
+
+Các nguyên tắc bắt buộc:
+- Điều hướng thống nhất, trạng thái có chủ đích và phản hồi thao tác rõ ràng.
+- Trạng thái loading, empty, error, permission-denied và disconnected phải được biểu diễn đúng.
+- Hành động hàng loạt phải có phạm vi, kết quả và lỗi theo từng mục.
+- Tính năng cốt lõi không phụ thuộc model AI.
+- AI chỉ bổ sung hiểu nội dung, không thay thế identity, occurrence hoặc quyền truy cập nguồn.
+- Mọi thao tác phải tôn trọng adapter và ngữ nghĩa riêng của LOCAL, TERMUX và DEEP.
+- Không dùng placeholder để giả lập tính năng đã hoàn thành.
+
+### 13.8. Nguyên tắc chuyển đổi kiến trúc
+
+Ưu tiên tái cấu trúc UI/navigation trước, bảo toàn engine và semantics hiện có. Không viết lại engine nếu không có bằng chứng cần thiết.
+
+Lộ trình triển khai đã được duyệt:
+1. Navigation foundation.
+2. Data pages.
+3. Media pages.
+4. Search & Coordination.
+5. Advanced Tools.
+6. UI/UX polish.
+7. Release build và nghiệm thu.
+
+Mỗi giai đoạn phải có phạm vi thay đổi, bằng chứng source/build/runtime và điểm dừng rõ ràng. Không tuyên bố hoàn thành 18 trang chỉ vì đã tạo route, enum, màn hình placeholder hoặc đổi tên menu.
+
+### 13.9. Các ranh giới kiến trúc phải bảo toàn
+
+- LOCAL tiếp tục dùng cơ chế truy cập Android và FileOps.
+- TERMUX tiếp tục dùng SAF, DocumentsProvider, ContentResolver và DocumentsContract.
+- DEEP tiếp tục đi qua DeepBridge/daemon/Binder.
+- SAF document identity là `(providerAuthority, documentId)`, access scope là `treeUri`, occurrence giữ parent context.
+- Không phân tích documentId để suy ra đường dẫn hoặc quan hệ cha-con.
+- Transfer tiếp tục qua FileTransferEngine và giữ phân biệt copy, move, delete document, remove occurrence.
+- Unified search và Storage Analyzer tiếp tục dựa trên các engine/index hiện có.
+- QR Drop phải giữ đúng lifecycle, trạng thái server và cơ chế QrDropServer khi tách khỏi Whitelist.
+- Build script, signing và toolchain hiện có được bảo toàn; build nghiệm thu dùng Release và AAPT2 override tường minh.
+
+### 13.10. Phân biệt kiến trúc đích và hiện trạng
+
+Kiến trúc 18 trang là mục tiêu đã duyệt, không phải bằng chứng implementation.
+
+Các bằng chứng source đã đối chiếu tại snapshot Cloud `main` trong phiên 2026-12-23:
+- `FileBrowserUi.kt` có `LocalFmApp()` điều phối tập trung và ViewMode hiện tại chưa tương ứng 18 trang.
+- Navigation đang phân tán qua menu, callback và state.
+- `MediaGridUi.kt` có luồng category dùng chung, có zone-aware loading nhưng chưa chứng minh ba Media page độc lập.
+- `WhitelistScreen()` đang quản lý cả vòng đời `QrDropServer`.
+- Transfer đang được điều phối trong `LocalFmApp()` và hiển thị qua `TransferProgressOverlay`; chưa có Transfer Center đầy đủ theo kiến trúc đích.
+- Archive, Media Studio, Document Studio và Web Runner hiện có các luồng dialog/overlay.
+- `MainActivity.kt` chủ yếu đảm nhiệm lifecycle, permission và khởi tạo `LocalFmApp()`; chưa có căn cứ để viết lại chỉ nhằm đổi navigation.
+
+Mọi kết luận implementation hoặc runtime phải được cập nhật bằng source snapshot và output thực tế. Khi chưa có bằng chứng, ghi UNKNOWN/chưa nghiệm thu.
+
+<!-- BOSZ-UIUX-18PAGES:END -->

@@ -248,3 +248,76 @@ Bosz đã chốt hợp đồng đầu ra sản phẩm gồm các điểm:
 
 Bước tiếp theo là lập bản đồ tính năng theo vùng, cơ chế quản lý, Media và luồng chuyển dữ liệu; sau đó xác định bằng chứng nghiệm thu cho từng tiêu chí.
 <!-- BOSZ-PRODUCT-OUTCOME:END -->
+
+<!-- BOSZ-UIUX-18PAGES-PROGRESS:START -->
+## 14. Checkpoint kiến trúc UI/UX 18 trang — 2026-12-23
+
+### 14.1. Quyết định đã duyệt
+
+Bosz đã duyệt kiến trúc UI/UX mục tiêu gồm 18 trang, chia thành bốn nhóm:
+- Data Management: 4 trang.
+- Per-zone Media: 3 trang.
+- Search & Coordination: 3 trang.
+- Advanced Tools: 8 trang.
+
+Điều hướng toàn cục gồm 5 tab Home, Explorer, Media, Transfer, Tools; Search luôn hiện diện ở header; Explorer và Media có bộ chọn vùng LOCAL / TERMUX / DEEP.
+
+Định nghĩa đầy đủ từng trang, trách nhiệm, ranh giới kỹ thuật và nguyên tắc chuyển đổi được neo tại mục 13 của `Anchor.md`.
+
+### 14.2. Hiện trạng source đã đối chiếu
+
+Snapshot Cloud `main` được đọc trong phiên 2026-12-23:
+- `MainActivity.kt`: `5aa03655363927821ed466dab9f8e1908a71e82e`.
+- `FileBrowserUi.kt`: `0f50470becc0741c5fa84b67059aeab565ea22a1`.
+- `MediaGridUi.kt`: `5fe02c44b22acd2e2adb588e2dd0db1026ca53fe`.
+- `MediaViewerUi.kt`: `86da0a8e119af09edcf784abfdda3e40005862ec`.
+- `MediaStudioUi.kt`: đã đọc source; SHA không được ghi nhận trong checkpoint này.
+- `SearchUi.kt`: `2f983992f3632afafa2b67d2d164212aaeadd161`.
+- `StorageAnalyzerUi.kt`: `73ca91d6e3995f194a89378dd14ced94f6e31f7d`.
+- `WhitelistUi.kt`: `47f72ae3ca10ceea138ec73f3ff6ce42358b7c47`.
+- `DeepBridgeUi.kt`: `c3222ca45be7216cdfb340e02f553c6f1b0fd1eb`.
+- `ArchiveUi.kt`, `DocumentStudioUi.kt`, `WebRunnerUi.kt`, `FileTransferEngine.kt`, `QrDropServer.kt`, `TermuxSafOps.kt`, `DeepBridge.kt`: đã đọc các phần liên quan; không ghi nhận SHA trong checkpoint này.
+- Build script `artifacts/build.sh`: `381070c7f407b321140d9e5dc6adb5f6e534c132`.
+- `app/build.gradle.kts`: `169538065d0704521de235d3d4e95bf206b9c2b0`.
+
+Các phát hiện chính:
+1. `LocalFmApp()` trong `FileBrowserUi.kt` là bộ điều phối tập trung cho navigation, pane, clipboard, selection, transfer, session, callback và overlay.
+2. ViewMode hiện tại chưa biểu diễn 18 trang đích.
+3. Media có zone-aware loading nhưng ba trải nghiệm Media độc lập chưa được chứng minh.
+4. QR Drop và lifecycle server đang nằm trong `WhitelistScreen()`.
+5. Transfer Center chưa tồn tại như một trang queue/history/retry độc lập; transfer hiện được điều phối ở `LocalFmApp()` và hiển thị bằng overlay.
+6. Archive, Media Studio, Document Studio và Web Runner hiện có luồng dialog/overlay cần được chuyển đổi có kiểm soát.
+7. `MainActivity.kt` chủ yếu xử lý lifecycle, permission và khởi tạo UI; không có lý do mặc định để viết lại.
+
+### 14.3. Build contract phải giữ
+
+- Giữ nguyên `artifacts/build.sh`, Gradle configuration, signing và toolchain hiện có.
+- Không tự cài hoặc mở rộng toolchain.
+- Gradle Release phải dùng AAPT2 override tường minh `-Pandroid.aapt2FromMavenOverride`.
+- Nghiệm thu cài đặt dùng Release, không thay bằng Debug.
+- Build script đã có kiểm tra toolchain, APK/AAB hậu kiểm và tùy chọn install/runtime; không thay đổi logic build chỉ để phục vụ tái cấu trúc UI.
+
+### 14.4. Lộ trình đã duyệt
+
+1. Navigation foundation.
+2. Data pages.
+3. Media pages.
+4. Search & Coordination.
+5. Advanced Tools.
+6. UI/UX polish.
+7. Release build và nghiệm thu.
+
+Ưu tiên refactor UI/navigation, bảo toàn engine và ngữ nghĩa dữ liệu. Mỗi giai đoạn phải giới hạn phạm vi, giữ tương thích các callback/lifecycle đang có và có bằng chứng nghiệm thu riêng.
+
+### 14.5. Trạng thái và điểm dừng
+
+- Kiến trúc UI/UX 18 trang: APPROVED.
+- Ghi neo kiến trúc vào hai sổ: đang thực hiện tại Local; chờ output Termux để xác nhận.
+- Source implementation 18 trang: NOT STARTED / chưa có bằng chứng triển khai.
+- Runtime UI/UX: UNKNOWN.
+- Release build sau thay đổi UI: chưa thực hiện.
+- Không có source mutation nào được xác nhận bởi checkpoint này.
+
+**Bước tiếp theo sau khi neo được xác nhận:** bắt đầu giai đoạn 1 — Navigation foundation. Không khảo sát lại source đã có đủ bằng chứng nếu Cloud snapshot không đổi; chỉ cập nhật phần source liên quan trực tiếp tới phạm vi giai đoạn và kiểm tra Local runtime/build khi cần.
+
+<!-- BOSZ-UIUX-18PAGES-PROGRESS:END -->
