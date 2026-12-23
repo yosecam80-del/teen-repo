@@ -268,7 +268,7 @@ Bosz đã duyệt kiến trúc UI/UX mục tiêu gồm 18 trang, chia thành b�
 
 Snapshot Cloud `main` được đọc trong phiên 2026-12-23:
 - `MainActivity.kt`: `5aa03655363927821ed466dab9f8e1908a71e82e`.
-- `FileBrowserUi.kt`: `0f50470becc0741c5fa84b67059aeab565ea22a1`.
+- `FileBrowserUi.kt`: `7517391537823d40a0759e14afdc2f9f14526d26`.
 - `MediaGridUi.kt`: `5fe02c44b22acd2e2adb588e2dd0db1026ca53fe`.
 - `MediaViewerUi.kt`: `86da0a8e119af09edcf784abfdda3e40005862ec`.
 - `MediaStudioUi.kt`: đã đọc source; SHA không được ghi nhận trong checkpoint này.
@@ -316,17 +316,32 @@ Các phát hiện chính:
 - Phạm vi source đã sửa: chỉ `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`.
 - Local source SHA-256 sau mutation: `e8358d6f0658e81cbed8524ad067b7b5aff82f858b3b57594b34c710d41d0e5d`.
 - Local Git diff được báo cáo: 282 dòng thêm, 6 dòng xóa; `git diff --check` không báo lỗi.
-- Cloud sync: người vận hành xác nhận push thành công tại `main @ 84cc562f484a6ea5649aec2f39dfe23b8ddffec8`.
-- Cloud `FileBrowserUi.kt` blob SHA tại commit trên: `7517391537823d40a0759e14afdc2f9f14526d26`.
-- Source implementation giai đoạn 1: đã có thay đổi điều hướng 5 tab, bộ chọn vùng Explorer/Media, Tools sub-navigation và Transfer Center hiển thị trạng thái transfer hiện hành.
-- Transfer Center chưa có queue/history/retry độc lập; không giả lập các năng lực engine chưa cung cấp.
-- Compile Kotlin/Compose: UNKNOWN, chưa có output build sau mutation.
-- Release build và hậu kiểm APK: UNKNOWN, chưa thực hiện sau mutation.
-- Runtime UI/navigation: UNKNOWN, chưa có bằng chứng chạy và kiểm thử trên thiết bị.
-- Nghiệm thu giai đoạn 1: CHƯA PASS; source mutation không thay thế compile và runtime verification.
+- Cloud sync source: `main @ 84cc562f484a6ea5649aec2f39dfe23b8ddffec8`.
+- Cloud `FileBrowserUi.kt` blob SHA: `7517391537823d40a0759e14afdc2f9f14526d26`.
+- Source implementation giai đoạn 1 có điều hướng 5 tab, bộ chọn vùng Explorer/Media, Tools sub-navigation và Transfer Center hiển thị trạng thái transfer hiện hành.
+- Transfer Center chưa có queue/history/retry độc lập; không giả lập năng lực engine chưa cung cấp.
 
-**Bước tiếp theo:** kiểm tra compile bằng build contract hiện có; giữ nguyên build script, Gradle, signing và toolchain. Chỉ chuyển sang giai đoạn 2 sau khi xử lý kết quả compile và xác định rõ trạng thái giai đoạn 1.
+**Release build sau Navigation foundation — 2026-12-23**
+- Local baseline: `main @ b7e9cb962f884ff66dc9a341f33d05f2c80db677`.
+- Build command: `bash artifacts/build.sh release`.
+- Gradle `:app:compileReleaseKotlin`: PASS.
+- Gradle `:app:assembleRelease`: PASS; `BUILD SUCCESSFUL`.
+- Build script `LOCALFM_BUILD=PASS mode=release`.
+- APK hậu kiểm: PASS theo build script; signature, ZIP alignment và permission check đều qua.
+- `ACCESS_NETWORK_STATE`: không xuất hiện.
+- AAPT2 resource lookup errors: 0.
+- Gradle warning lines: 3; warning Kotlin được xác định tại `FileBrowserUi.kt:385`: unnecessary safe call trên receiver `Uri` non-null. Warning không làm build thất bại; chưa sửa vì ngoài phạm vi.
+- Release APK SHA-256: `d576ecc1a480f2e391b9d9b1a1b83759a22a861aaa55c0909581cf8bfc4a4e99`.
+- APK path: `app/build/outputs/apk/release/app-release.apk`.
+- Git working tree sau build: clean; `git diff HEAD --stat` không có thay đổi.
+- APK cũ được giữ tại backup session do người vận hành báo cáo; không ghi đè hoặc xóa backup.
 
-<!-- BOSZ-UIUX-18PAGES-PROGRESS:END -->cal runtime/build khi cần.
+**Trạng thái nghiệm thu**
+- Source mutation: PASS.
+- Kotlin/Compose Release compilation: PASS.
+- Release APK packaging và hậu kiểm: PASS.
+- Runtime UI/navigation trên thiết bị sau thay đổi: UNKNOWN; build vừa rồi không dùng `--install`.
+- Navigation foundation acceptance: CHƯA PASS cho đến khi kiểm tra cài đặt, mở ứng dụng và các luồng điều hướng thực tế.
 
+**Bước tiếp theo:** dùng Release build contract hiện có với tùy chọn `--install` để kiểm tra cài đặt, mở ứng dụng, PID và crash log. Giữ nguyên build script, Gradle, signing và toolchain. Chỉ chuyển sang giai đoạn 2 sau khi có kết quả runtime và xử lý các lỗi phát sinh.
 <!-- BOSZ-UIUX-18PAGES-PROGRESS:END -->
