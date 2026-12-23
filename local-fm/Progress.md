@@ -183,3 +183,32 @@ Hai sổ kiến trúc tập trung vào:
 - Sự tiến hóa của mô hình và khoảng cách giữa thiết kế với source.
 
 Nhật ký build, lệnh Termux, quy trình kiểm thử, kết quả runtime, checklist, quy tắc thao tác và nội dung hướng dẫn AI không thuộc mô hình kiến trúc của tài liệu này.
+
+
+## 12. Checkpoint triển khai — 2026-12-23
+
+### 12.1. Release runtime
+
+- Source baseline trước build: `main @ 234ac5d51eb4b7a31c534ea7b26ef5a1920ff9a8`.
+- Build Release qua `artifacts/build.sh release --install`: PASS.
+- APK hậu kiểm: PASS; chữ ký, ZIP alignment và permission check đều qua.
+- Cài đặt và mở ứng dụng qua ADB: PASS.
+- Runtime PID được báo cáo: `16454`.
+- Version: `0.8.7-icon-media-studio`.
+- Release APK SHA-256: `d45d242c82747115f803db4551183816aa397b629fe1f30df15b92f429a1c9d7`.
+- Source Git sau build: clean; không có source mutation.
+
+### 12.2. SAF transfer runtime
+
+- Bosz báo cáo luồng CUT từ TERMUX sang Download đã PASS.
+- Đây là kết quả do người vận hành xác nhận; chưa có log chi tiết hoặc hash artifact đi kèm trong checkpoint này.
+- Không suy rộng kết quả này thành PASS cho mọi provider, mọi occurrence hoặc mọi kiểu transfer.
+
+### 12.3. Permission dashboard — trạng thái tiếp theo
+
+- Source hiện có bốn mục: All Files Access, SAF tree, RUN_COMMAND và `allow-external-apps` probe.
+- `MainActivity.refreshState()` đã reload SAF URI và xác nhận persisted read/write permission.
+- Phát hiện điểm cần xử lý: khi RUN_COMMAND bị thu hồi bên ngoài ứng dụng, `refreshState()` cập nhật quyền nhưng chưa reset `termuxProbeStatus`; probe PASS cũ có thể còn hiển thị.
+- Chưa có bằng chứng runtime xác nhận toàn bộ bốn trạng thái dashboard.
+- Bước tiếp theo: sửa trạng thái probe khi RUN_COMMAND không còn quyền, build/cài Release và kiểm thử thu hồi/cấp lại quyền.
+
