@@ -41,10 +41,17 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private val uiVisible = java.util.concurrent.atomic.AtomicBoolean(false)
+        private const val TERMUX_PROBE_RESULT_ACTION = "dev.bosz.localfm.TERMUX_PROBE_RESULT"
+        private const val TERMUX_RESULT_BUNDLE_KEY = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE"
+        private const val TERMUX_RESULT_EXIT_CODE = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE_EXIT_CODE"
+        private const val TERMUX_RESULT_ERR = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE_ERR"
+        private const val TERMUX_RESULT_ERRMSG = "com.termux.service.EXTRA_PLUGIN_RESULT_BUNDLE_ERRMSG"
         fun isUiVisibleNow(): Boolean = uiVisible.get()
     }
 
     private val hasStoragePerm = mutableStateOf(false)
+    private val termuxRunPermission = mutableStateOf(false)
+    private val termuxProbeStatus = mutableStateOf("UNKNOWN")
     private val storageInfo = mutableStateOf(StorageInfo(0L, 1L, 0L, 0f))
     private val isInPipMode = mutableStateOf(false)
     private val termuxTreeUri = mutableStateOf<Uri?>(null)
@@ -70,6 +77,13 @@ class MainActivity : ComponentActivity() {
             saveTermuxTreeUri(uri)
             termuxTreeUri.value = uri
         }
+    }
+
+    private val requestTermuxRunPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        termuxRunPermission.value = granted
+        if (!granted) termuxProbeStatus.value = "UNKNOWN"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,7 +134,17 @@ class MainActivity : ComponentActivity() {
                         onRefreshStorage = { refreshState() },
                         externalOpen = externalOpen.value,
                         onConsumeExternalOpen = { externalOpen.value = null },
-                        onOpenDefaultAppSettings = { openDefaultAppSettings() }
+                        onOpenDefaultAppSettings = { openDefaultAppSettings() },
+                        termuxRunPermissionGranted = termuxRunPermission.value,
+                        termuxProbeStatus = termuxProbeStatus.value,
+                        onRequestTermuxRunPermission = {
+                            requestTermuxRunPermission.launch("com.termux.permission.RUN_COMMAND")
+                        },
+                        onProbeTermuxRunCommand = { requestTermuxProbe() },
+                        onOpenTermuxSettings = { openTermuxAppSettings() },
+                        onOpenTermuxApp = { openTermuxApp() },
+                        onOpenLocalAppSettings = { openLocalAppSettings() },
+                        onRefreshPermissions = { refreshState() }
                     )
                 }
             }
@@ -130,6 +154,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == TERMUX_PROBE_RESULT_ACTION) {
+            val result = intent.getBundleExtra(TERMUX_RESULT_BUNDLE_KEY)
+            val message = result?.getString(TERMUX_RESULT_ERRMSG)
+            val exitCode = result?.getInt(TERMUX_RESULT_EXIT_CODE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+            val errCode = result?.getInt(TERMUX_RESULT_ERR, android.app.Activity.RESULT_OK)
+                ?: android.app.Activity.RESULT_OK
+            termuxProbeStatus.value = when {
+                !message.isNullOrBlank() -> "BLOCKED: $message"
+                errCode != android.app.Activity.RESULT_OK -> "BLOCKED: Termux từ chối RUN_COMMAND (err=$errCode)"
+                exitCode == 0 -> "PASS"
+                exitCode != Int.MIN_VALUE -> "FAILED: lệnh kiểm tra trả exit=$exitCode"
+                else -> "UNKNOWN: kết quả Termux không đầy đủ"
+            }
+            return
+        }
         handleIncomingIntent(intent)
     }
 
@@ -265,8 +304,58 @@ class MainActivity : ComponentActivity() {
         return if (granted) uri else null
     }
 
+    private fun requestTermuxProbe() {
+        if (!DeepBridgeClient.hasTermuxRunPermission(this)) {
+            termuxProbeStatus.value = "BLOCKED: Chưa cấp RUN_COMMAND"
+            return
+        }
+        termuxProbeStatus.value = "PENDING"
+        runCatching {
+            val callback = Intent(this, MainActivity::class.java).apply {
+                action = TERMUX_PROBE_RESULT_ACTION
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val pendingFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    android.app.PendingIntent.FLAG_MUTABLE else 0)
+            val callbackPendingIntent = android.app.PendingIntent.getActivity(
+                this, System.nanoTime().toInt(), callback, pendingFlags
+            )
+            val command = Intent("com.termux.RUN_COMMAND").apply {
+                setClassName("com.termux", "com.termux.app.RunCommandService")
+                putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", "printf LOCALFM_RUN_COMMAND_OK"))
+                putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+                putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Local FM permission probe")
+                putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callbackPendingIntent)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(command)
+            else startService(command)
+        }.onFailure {
+            termuxProbeStatus.value = "FAILED: ${it.message ?: it.javaClass.simpleName}"
+        }
+    }
+
+    private fun openTermuxAppSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.termux")))
+        }
+    }
+
+    private fun openTermuxApp() {
+        val launch = packageManager.getLaunchIntentForPackage("com.termux")
+        if (launch != null) startActivity(launch) else openTermuxAppSettings()
+    }
+
+    private fun openLocalAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
     private fun refreshState() {
         hasStoragePerm.value = checkStoragePermission()
+        termuxRunPermission.value = DeepBridgeClient.hasTermuxRunPermission(this)
         storageInfo.value = readStorageInfo()
     }
 

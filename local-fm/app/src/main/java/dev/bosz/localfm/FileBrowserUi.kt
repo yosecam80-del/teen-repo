@@ -94,7 +94,15 @@ fun LocalFmApp(
     onRefreshStorage: () -> Unit,
     externalOpen: ExternalOpenRequest? = null,
     onConsumeExternalOpen: () -> Unit = {},
-    onOpenDefaultAppSettings: () -> Unit = {}
+    onOpenDefaultAppSettings: () -> Unit = {},
+    termuxRunPermissionGranted: Boolean,
+    termuxProbeStatus: String,
+    onRequestTermuxRunPermission: () -> Unit,
+    onProbeTermuxRunCommand: () -> Unit,
+    onOpenTermuxSettings: () -> Unit,
+    onOpenTermuxApp: () -> Unit,
+    onOpenLocalAppSettings: () -> Unit,
+    onRefreshPermissions: () -> Unit
 ) {
     val context = LocalContext.current
     val root = remember { FileOps.rootStorage }
@@ -110,6 +118,7 @@ fun LocalFmApp(
     var showSortDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showNavMenu by remember { mutableStateOf(false) }
+    var showPermissionDashboard by remember { mutableStateOf(false) }
     var showDisplayDialog by remember { mutableStateOf(false) }
     var mediaDisplayMode by remember { mutableStateOf(DisplayMode.GRID_MEDIUM) }
     var listDisplayMode by remember { mutableStateOf(DisplayMode.GRID_MEDIUM) }
@@ -1041,7 +1050,11 @@ fun LocalFmApp(
         }
     }
 
-    BackHandler(enabled = selectedPaths.isNotEmpty() || mode != ViewMode.HOME) {
+    BackHandler(enabled = selectedPaths.isNotEmpty() || showPermissionDashboard || mode != ViewMode.HOME) {
+        if (showPermissionDashboard) {
+            showPermissionDashboard = false
+            return@BackHandler
+        }
         if (selectedPaths.isNotEmpty()) {
             selectedPaths = emptySet()
             rangeAnchors = emptyList()
@@ -1310,6 +1323,20 @@ fun LocalFmApp(
                             onClick = {
                                 showNavMenu = false
                                 mode = ViewMode.AI_HUB
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (showPermissionDashboard) "✓ 🔐 Quyền & kết nối" else "🔐 Quyền & kết nối",
+                                    color = if (showPermissionDashboard) AccentBlue else TextMain,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showNavMenu = false
+                                showPermissionDashboard = true
+                                onRefreshPermissions()
                             }
                         )
                         DropdownMenuItem(
@@ -2184,6 +2211,24 @@ fun LocalFmApp(
                         }
                     )
                 }
+            }
+            if (showPermissionDashboard) {
+                PermissionDashboardScreen(
+                    modifier = Modifier.fillMaxSize(),
+                    hasStoragePerm = hasStoragePerm,
+                    termuxTreeUri = LocalTermuxSaf.current.treeUri,
+                    termuxRunPermissionGranted = termuxRunPermissionGranted,
+                    termuxProbeStatus = termuxProbeStatus,
+                    onRequestStorage = onRequestPermission,
+                    onConnectSaf = LocalTermuxSaf.current.requestConnect,
+                    onRequestRunPermission = onRequestTermuxRunPermission,
+                    onProbeRunCommand = onProbeTermuxRunCommand,
+                    onOpenTermuxSettings = onOpenTermuxSettings,
+                    onOpenTermuxApp = onOpenTermuxApp,
+                    onOpenLocalAppSettings = onOpenLocalAppSettings,
+                    onRefresh = onRefreshPermissions,
+                    onBack = { showPermissionDashboard = false }
+                )
             }
         }
 
