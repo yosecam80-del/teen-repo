@@ -345,3 +345,75 @@ Các phát hiện chính:
 
 **Bước tiếp theo:** dùng Release build contract hiện có với tùy chọn `--install` để kiểm tra cài đặt, mở ứng dụng, PID và crash log. Giữ nguyên build script, Gradle, signing và toolchain. Chỉ chuyển sang giai đoạn 2 sau khi có kết quả runtime và xử lý các lỗi phát sinh.
 <!-- BOSZ-UIUX-18PAGES-PROGRESS:END -->
+
+
+## 15. Nghiệm thu Navigation foundation và khảo sát Data pages — 2026-12-23
+
+### 15.1. Nghiệm thu giai đoạn 1
+
+- Cloud baseline: `main @ 86a56a86e9dc52f61de351bd25075ec61e9dceda`.
+- Anchor blob SHA trước checkpoint: `9ebe4b048f9e1c1ce0266575d34c114cba12145d`.
+- Progress blob SHA trước checkpoint: `fd985b2bf20781e432c770059c51086b8d320201`.
+- Source Navigation foundation chỉ thay đổi `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`.
+- Local source SHA-256 được báo cáo: `e8358d6f0658e81cbed8524ad067b7b5aff82f858b3b57594b34c710d41d0e5d`.
+- Cloud sync source commit: `84cc562f484a6ea5649aec2f39dfe23b8ddffec8`.
+- Release install session: `20261223T112915Z-23376`.
+- Build session: `20261223T112916Z-23396`.
+- Gradle Release build, APK verification, permission check và cài đặt: PASS.
+- Runtime process launch: PASS; PID được báo cáo `12396`.
+- Version: `0.8.7-icon-media-studio`.
+- Release APK SHA-256: `d576ecc1a480f2e391b9d9b1a1b83759a22a861aaa55c0909581cf8bfc4a4e99`.
+- Bosz xác nhận đã mở ứng dụng và giao diện hiển thị đúng thiết kế.
+- Navigation foundation: PASS theo bằng chứng source, build, install, process launch và xác nhận trực quan của người vận hành.
+- Chưa có log kiểm thử riêng từng thao tác điều hướng; không suy rộng nghiệm thu này thành PASS cho toàn bộ chức năng sản phẩm.
+- Source Git sau lần build/install được báo cáo clean.
+
+### 15.2. Khảo sát Cloud cho giai đoạn 2 — Data pages
+
+Cloud source baseline: `main @ 86a56a86e9dc52f61de351bd25075ec61e9dceda`.
+
+Các source đã đối chiếu:
+
+- `FileBrowserUi.kt`: `7517391537823d40a0759e14afdc2f9f14526d26`.
+- `MainActivity.kt`: `5aa03655363927821ed466dab9f8e1908a71e82e`.
+- `FileOps.kt`: `ee45ab22c1abba3823d9fb8e3cad82b26cc46dab`.
+- `TermuxSafOps.kt`: `2e674c0c28d374e5e94849a678fd0725d8e3e325`.
+- `DeepBridgeUi.kt`: `c3222ca45be7216cdfb340e02f553c6f1b0fd1eb`.
+- `DeepBridge.kt`: `17ef047e969db866ddecb64d12e0c5d202cf5cd8`.
+- `StorageAnalyzerUi.kt`: `73ca91d6e3995f194a89378dd14ced94f6e31f7d`.
+- `StorageAnalyzerEngine.kt`: `ed92d443883b8e18f9f6ceed62cec0f412339899`.
+- `WhitelistUi.kt`: `47f72ae3ca10ceea138ec73f3ff6ce42358b7c47`.
+
+Phát hiện source:
+
+1. `HomeDashboard()` hiện có vòng dung lượng LOCAL, shortcut hai cửa sổ, Whitelist, nhóm danh mục và các điểm vào Termux, AI Hub, DEEP. Component chưa có khu vực Recent files/tasks.
+2. `MainActivity.readStorageInfo()` dùng `StatFs(Environment.getExternalStorageDirectory())`, chỉ cung cấp số liệu dung lượng LOCAL.
+3. Trạng thái Termux trên Home hiện được suy ra từ `treeUri != null`; đây là trạng thái tree đã được cấu hình, chưa phải bằng chứng provider truy cập thành công.
+4. Deep Bridge có `refreshStatus()` và ping Binder, trả trạng thái kết nối, UID, PID và protocol version; model trạng thái hiện không chứa tổng dung lượng.
+5. LOCAL Explorer hiện dùng `SinglePaneView` và `FileOps`.
+6. TERMUX Explorer hiện dùng `TermuxSafBrowser`, `TermuxSafOps`, tree URI và DocumentsProvider.
+7. DEEP Explorer hiện dùng `DeepStorageBrowser`, `DeepBridgeClient` và Binder.
+8. `ViewMode` hiện gồm HOME, SINGLE, CATEGORY, DUAL, TERMUX, DEEP, WHITELIST, SEARCH, ANALYZER và AI_HUB.
+
+### 15.3. Phạm vi dự kiến và ràng buộc giai đoạn 2
+
+Bốn trang thuộc Data Management:
+
+1. Home Dashboard.
+2. LOCAL Explorer.
+3. TERMUX Explorer.
+4. DEEP Explorer.
+
+Hướng triển khai dự kiến là tái sử dụng ba cơ chế truy cập và các browser hiện có; tập trung vào cấu trúc UI, trạng thái, điều hướng và trải nghiệm riêng từng vùng.
+
+Ràng buộc:
+
+- Không viết lại `FileOps`, `TermuxSafOps`, `DeepBridge` hoặc engine hiện có nếu chưa có bằng chứng cần thiết.
+- Không suy ra dung lượng TERMUX/DEEP khi nguồn dữ liệu không cung cấp.
+- Phân biệt tree URI đã cấp với khả năng truy cập provider thực tế.
+- Không giả lập Recent files/tasks nếu chưa tìm được nguồn dữ liệu thật.
+- Bảo toàn SAF document identity, access scope, occurrence và parent context.
+- Bảo toàn callback, clipboard, selection, BackHandler, transfer và lifecycle.
+- Ưu tiên `FileBrowserUi.kt`; chỉ thêm file UI khi thực sự cần.
+
+**Trạng thái:** Navigation foundation PASS. Data pages đã khảo sát Cloud source; chưa có source mutation. Kế tiếp là chốt thiết kế triển khai chi tiết giai đoạn 2 trước khi thay đổi source.
