@@ -549,3 +549,13 @@ Ràng buộc:
 - Patcher execution: **FAIL:1**.
 - Release build/install: **SKIPPED**.
 - Source/runtime acceptance: chỉ xác nhận theo output patcher và build/install của session; chưa suy rộng sang kiểm thử hành vi.
+
+## Unified Search Stage 4A — direct source mutation — 20261223T172602Z-13106
+
+- Mutation method: Python heredoc trực tiếp; không gọi hoặc tạo patcher script.
+- Source mutation: **FAIL:1**.
+- Release build/install: **SKIPPED**.
+- Scope dự kiến: SearchEngine SAF occurrence identity, parent-graph ancestry, document-index fan-out và truyền parent context qua Search UI / FileBrowser / Termux SAF.
+- Backup session: `/data/data/com.termux/files/home/None/backup/local-fm/20261223T172602Z-13106`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261223T172602Z-13106/release-install.log`.
+- Chỉ kết luận nghiệm thu runtime theo output và kiểm tra trực tiếp của người vận hành; build/install không thay thế kiểm thử hành vi Search.
