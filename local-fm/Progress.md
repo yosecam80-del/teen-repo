@@ -505,3 +505,16 @@ Ràng buộc:
 - `artifacts/build.sh` được giữ nguyên; Cloud blob baseline: `381070c7f407b321140d9e5dc6adb5f6e534c132`.
 - Visual/runtime acceptance của ảnh TERMUX và DEEP: UNKNOWN, chờ kiểm tra trực tiếp trên thiết bị.
 
+
+## 19. Sửa lỗi suy luận generic MediaScanResult — 20261223T141911Z-24647
+
+- Cloud source baseline trước sửa: `StorageAnalyzerEngine.kt` blob `aae8719e4786e512b26ad9f8b723c32a87f6cdfe`.
+- Nguyên nhân build FAIL trước đó: Kotlin không suy luận được generic `T` tại hai nhánh trả kết quả lỗi sớm của SAF và DEEP.
+- Sửa đúng hai khai báo: `MediaScanResult<SafCachedEntry>` và `MediaScanResult<DeepCachedEntry>`.
+- Phạm vi: chỉ `StorageAnalyzerEngine.kt`; không đổi thuật toán scan, UI, adapter, Gradle hoặc `artifacts/build.sh`.
+- Release build/install: **PASS**, exit `0`.
+- Release APK SHA-256 sau lần chạy này: `be970d7515aafe63a7a5b8266efb0e32cf3bc13fdc666244bf8bdb09ab64ac8a`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261223T141911Z-24647/release-install.log`.
+- Backup APK trước build: `/data/data/com.termux/files/home/None/backup/local-fm/20261223T141911Z-24647/app-release.before-fix.apk` nếu APK cũ tồn tại.
+- Visual acceptance TERMUX/DEEP: UNKNOWN; chưa suy rộng từ build/install.
+

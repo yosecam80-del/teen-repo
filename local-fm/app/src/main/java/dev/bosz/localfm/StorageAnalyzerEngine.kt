@@ -510,7 +510,7 @@ object UnifiedIndexSync {
 
         val rootId = runCatching { TermuxSafOps.rootDocId(treeUri) }.getOrNull()
         if (rootId.isNullOrBlank()) {
-            val result = MediaScanResult(
+            val result = MediaScanResult<SafCachedEntry>(
                 emptyList(),
                 MediaScanProgress(0, 0, 1, false, "Không lấy được SAF root document ID")
             )
@@ -668,7 +668,7 @@ object UnifiedIndexSync {
         }
 
         if (!DeepBridgeClient.currentStatus().connected) {
-            val result = MediaScanResult(
+            val result = MediaScanResult<DeepCachedEntry>(
                 emptyList(),
                 MediaScanProgress(0, 0, 0, false, "Deep Bridge chưa kết nối")
             )
