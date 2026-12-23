@@ -356,6 +356,58 @@ fun LocalFmApp(
     }
 
     val termuxTreeUri = LocalTermuxSaf.current.treeUri
+    var termuxProviderState by remember(termuxTreeUri) {
+        mutableStateOf(if (termuxTreeUri == null) "NOT_CONFIGURED" else "CHECKING")
+    }
+    var termuxProviderDetail by remember(termuxTreeUri) {
+        mutableStateOf(
+            if (termuxTreeUri == null) "Chưa chọn SAF tree" else "Đang kiểm tra provider"
+        )
+    }
+    val termuxProbeSeq = remember { AtomicLong(0L) }
+
+    LaunchedEffect(termuxTreeUri, mode) {
+        val token = termuxProbeSeq.incrementAndGet()
+        if (mode != ViewMode.HOME) return@LaunchedEffect
+
+        val tree = termuxTreeUri
+        if (tree == null) {
+            termuxProviderState = "NOT_CONFIGURED"
+            termuxProviderDetail = "Chưa chọn SAF tree"
+            return@LaunchedEffect
+        }
+
+        termuxProviderState = "CHECKING"
+        termuxProviderDetail = "Đang kiểm tra DocumentsProvider"
+
+        BgRunner.run({
+            runCatching {
+                val rootId = TermuxSafOps.rootDocId(tree)
+                TermuxSafOps.listChildren(
+                    context = context,
+                    treeUri = tree,
+                    parentDocId = rootId,
+                    showHidden = false,
+                    sortOrder = SortOrder.NEWEST,
+                    computeDeepMtime = false
+                ).getOrThrow()
+            }
+        }) { result ->
+            if (termuxProbeSeq.get() != token) return@run
+
+            result.fold(
+                onSuccess = {
+                    termuxProviderState = "CONNECTED"
+                    termuxProviderDetail = "${it.size} mục ở thư mục gốc"
+                },
+                onFailure = {
+                    termuxProviderState = "ERROR"
+                    termuxProviderDetail =
+                        it.message ?: "Không đọc được SAF provider"
+                }
+            )
+        }
+    }
 
     fun loadCategory(
         cat: MediaCategory,
@@ -1916,8 +1968,11 @@ fun LocalFmApp(
             when (mode) {
                 ViewMode.HOME -> HomeDashboard(
                     storage = storage,
-                    termuxConnected = LocalTermuxSaf.current.treeUri != null,
+                    localReady = hasStoragePerm,
+                    termuxStatus = termuxProviderState,
+                    termuxDetail = termuxProviderDetail,
                     deepConnected = deepConnected,
+                    onRequestPermission = onRequestPermission,
                     whitelistCount = whitelist.size,
                     onOpenAnalyzer = {
                         selectedPaths = emptySet()
@@ -3197,8 +3252,11 @@ private fun PermissionBanner(onRequestPermission: () -> Unit) {
 @Composable
 private fun HomeDashboard(
     storage: StorageInfo,
-    termuxConnected: Boolean,
+    localReady: Boolean,
+    termuxStatus: String,
+    termuxDetail: String,
     deepConnected: Boolean,
+    onRequestPermission: () -> Unit,
     whitelistCount: Int,
     onOpenAnalyzer: () -> Unit,
     onOpenStorage: () -> Unit,
@@ -3213,6 +3271,18 @@ private fun HomeDashboard(
     onOpenArchives: () -> Unit
 ) {
     val pct = (storage.ratio.coerceIn(0f, 1f) * 100f).toInt()
+    val termuxStatusLabel = when (termuxStatus) {
+        "CONNECTED" -> "Provider OK"
+        "CHECKING" -> "Đang kiểm tra"
+        "ERROR" -> "Lỗi truy cập"
+        else -> "Chưa cấp SAF"
+    }
+    val termuxStatusTint = when (termuxStatus) {
+        "CONNECTED" -> FmTheme.c.green
+        "ERROR" -> FmTheme.c.accentCrimson
+        else -> FmTheme.c.accentGold
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(11.dp)
@@ -3247,6 +3317,12 @@ private fun HomeDashboard(
                         fontSize = 10.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (localReady) "LOCAL • Quyền lưu trữ OK" else "LOCAL • Cần cấp quyền",
+                        color = if (localReady) FmTheme.c.green else FmTheme.c.accentGold,
+                        fontSize = 9.sp,
+                        maxLines = 1
                     )
                 }
             }
@@ -3314,7 +3390,37 @@ private fun HomeDashboard(
             }
         }
 
-        Box(modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier.fillMaxWidth().height(64.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            ZoneStatusTile(
+                title = "LOCAL",
+                status = if (localReady) "Sẵn sàng" else "Cần quyền",
+                detail = if (localReady) "All Files Access" else "Chạm để cấp quyền",
+                tint = if (localReady) FmTheme.c.green else FmTheme.c.accentGold,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    if (localReady) onOpenStorage() else onRequestPermission()
+                }
+            )
+            ZoneStatusTile(
+                title = "TERMUX",
+                status = termuxStatusLabel,
+                detail = termuxDetail,
+                tint = termuxStatusTint,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenTermux
+            )
+            ZoneStatusTile(
+                title = "DEEP",
+                status = if (deepConnected) "Bridge OK" else "Chưa bật",
+                detail = if (deepConnected) "Binder khả dụng" else "Kích từ Termux",
+                tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accentGold,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenDeep
+            )
+        }
 
         // 3) Thanh be noi dang vien thuoc (Floating Pill Dock): Termux | AI Hub | Vung sau
         Row(
@@ -3328,9 +3434,9 @@ private fun HomeDashboard(
             BentoDockItem(
                 label = "Termux",
                 glyph = "termux",
-                tint = if (termuxConnected) FmTheme.c.green else FmTheme.c.accentGold,
+                tint = if (termuxStatus == "CONNECTED") FmTheme.c.green else FmTheme.c.accentGold,
                 highlighted = false,
-                statusDot = termuxConnected,
+                statusDot = termuxStatus == "CONNECTED",
                 modifier = Modifier.weight(1f),
                 onClick = onOpenTermux
             )
@@ -3378,6 +3484,53 @@ private fun BentoGridCell(
             color = TextMain,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ZoneStatusTile(
+    title: String,
+    status: String,
+    detail: String,
+    tint: Color,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(FmTheme.c.surface)
+            .border(
+                1.dp,
+                tint.copy(alpha = 0.38f),
+                RoundedCornerShape(12.dp)
+            )
+            .pressSpring(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            color = TextSub,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        Text(
+            text = status,
+            color = tint,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = detail,
+            color = TextSub,
+            fontSize = 8.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -3463,7 +3616,11 @@ private fun SinglePaneView(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "$paneDirCount TM • $paneFileCount tệp",
+                    text = when {
+                        pane.loading -> "Đang đọc LOCAL..."
+                        pane.error != null -> "LOCAL • Lỗi truy cập"
+                        else -> "$paneDirCount TM • $paneFileCount tệp • LOCAL"
+                    },
                     color = TextSub,
                     fontSize = 9.5.sp,
                     maxLines = 1

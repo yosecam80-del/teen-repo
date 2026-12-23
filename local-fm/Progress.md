@@ -417,3 +417,39 @@ Ràng buộc:
 - Ưu tiên `FileBrowserUi.kt`; chỉ thêm file UI khi thực sự cần.
 
 **Trạng thái:** Navigation foundation PASS. Data pages đã khảo sát Cloud source; chưa có source mutation. Kế tiếp là chốt thiết kế triển khai chi tiết giai đoạn 2 trước khi thay đổi source.
+
+
+## 16. Data pages — mutation checkpoint — 2026-12-23
+
+### 16.1. Baseline và source
+
+- Cloud baseline: `main @ d0bd0ff31614f834e8a448d5cc02f73507517c1d`.
+- Anchor blob SHA: `9ebe4b048f9e1c1ce0266575d34c114cba12145d`.
+- Progress blob SHA trước mutation: `737e5e345d4226db5a26acd9eb91855bb81fbeee`.
+- Build script blob SHA: `381070c7f407b321140d9e5dc6adb5f6e534c132`.
+- Local HEAD tại thời điểm mutation: `d0bd0ff31614f834e8a448d5cc02f73507517c1d`.
+- Source thay đổi: `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`.
+- Source SHA-256 sau mutation: `7dbe7694ea9e127ebfa1b1188d776395b7041e5d60543eccc87a5662e8bff048`.
+- Build script, Gradle, signing và toolchain không thay đổi.
+
+### 16.2. Nội dung mutation
+
+- Home Dashboard kiểm tra DocumentsProvider bằng truy vấn SAF tại root document ID; phân biệt chưa cấu hình, đang kiểm tra, provider đọc được và lỗi truy cập.
+- Home Dashboard hiển thị trạng thái quyền LOCAL, SAF TERMUX và Deep Bridge.
+- LOCAL Explorer biểu diễn trạng thái loading, lỗi truy cập và dữ liệu đã đọc.
+- TERMUX Explorer biểu diễn trạng thái SAF theo tree URI, loading và lỗi truy cập; không suy diễn document ID thành filesystem path.
+- DEEP Explorer giữ nguyên cơ chế DeepBridge/Binder và trạng thái hiện có.
+- Không thay đổi `FileOps`, `TermuxSafOps`, `DeepBridge`, transfer engine hoặc semantics clipboard/occurrence.
+- Chưa triển khai Recent files/tasks toàn ứng dụng: chưa tìm thấy nguồn lịch sử hoạt động bền vững phù hợp; không tạo dữ liệu giả.
+
+### 16.3. Build và runtime
+
+- Session: `20261223T120030Z-2221`.
+- Build command: `bash artifacts/build.sh release --install`.
+- Kết quả build/install: **PASS** (exit `0`).
+- Release APK SHA-256: `b3673aa4f3bc229a92261c78a26c5412288ae7396a2d7f59ad427908037777e6`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261223T120030Z-2221/release-install.log`.
+- APK backup: `/data/data/com.termux/files/home/None/backup/local-fm/20261223T120030Z-2221/app-release.apk` nếu artifact cũ tồn tại.
+- APK backup SHA-256: `d576ecc1a480f2e391b9d9b1a1b83759a22a861aaa55c0909581cf8bfc4a4e99`.
+
+**Trạng thái:** mutation source đã thực hiện. Giai đoạn Data pages chưa được nghiệm thu đầy đủ; cần kiểm tra UI thực tế, đặc biệt trạng thái SAF khi provider bị thu hồi quyền hoặc không phản hồi. Recent files/tasks vẫn là phần chưa triển khai.
