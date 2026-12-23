@@ -142,8 +142,8 @@ object RamFileIndex {
         context: Context,
         rootDir: File,
         force: Boolean = false,
-        onDone: ((Int, Long) -> Unit)? = null,
-        onScanResult: ((IndexScanReport) -> Unit)? = null
+        onScanResult: ((IndexScanReport) -> Unit)? = null,
+        onDone: ((Int, Long) -> Unit)? = null
     ) {
         val now = System.currentTimeMillis()
         if (!force && entriesRef.get().isNotEmpty() && (now - lastBuiltMs.get()) < 180_000L) {
@@ -168,8 +168,8 @@ object RamFileIndex {
         val appCtx = context.applicationContext
         Thread({
             val t0 = System.currentTimeMillis()
-            var scanComplete = true
-            var scanError: String? = null
+            val scanComplete = AtomicBoolean(true)
+            val scanError = AtomicReference<String?>(null)
             try {
                 val rootPath = rootDir.path.trimEnd('/')
                 val skipData = "$rootPath/Android/data"
@@ -225,12 +225,12 @@ object RamFileIndex {
                                             }
                                         }
                                     } else {
-                                        scanComplete = false
-                                        scanError = scanError ?: "Không liệt kê được thư mục: ${dir.path}"
+                                        scanComplete.set(false)
+                                        scanError.compareAndSet(null, "Không liệt kê được thư mục: ${dir.path}")
                                     }
                                 } catch (t: Throwable) {
-                                    scanComplete = false
-                                    scanError = scanError ?: "Lỗi đọc ${dir.path}: ${t.message ?: t.javaClass.simpleName}"
+                                    scanComplete.set(false)
+                                    scanError.compareAndSet(null, "Lỗi đọc ${dir.path}: ${t.message ?: t.javaClass.simpleName}")
                                 } finally {
                                     activeTasks.decrementAndGet()
                                 }
@@ -242,13 +242,13 @@ object RamFileIndex {
                 }
 
                 latch.await()
-                if (!scanComplete) {
+                if (!scanComplete.get()) {
                     val elapsed = System.currentTimeMillis() - t0
                     val report = IndexScanReport(
                         entriesRef.get().size,
                         elapsed,
                         false,
-                        scanError ?: "Scan LOCAL chưa hoàn tất."
+                        scanError.get() ?: "Scan LOCAL chưa hoàn tất."
                     )
                     lastScanReportRef.set(report)
                     onScanResult?.invoke(report)

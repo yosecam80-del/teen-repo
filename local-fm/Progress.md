@@ -612,36 +612,6 @@ Ràng buộc:
 4. Chưa thay đổi source ở checkpoint này. Chờ duyệt phạm vi triển khai tiếp theo.
 
 
-## Unified Search Stage 4A — correction và runtime acceptance — 2026-12-24
-
-### Source mutation và Release
-
-- Mutation session: `20261223T181001Z-31476`.
-- Phạm vi: hoàn thiện SAF occurrence-aware search, parent context, content-index fan-out và điều kiện kích hoạt ASR cho TERMUX/DEEP.
-- Source thay đổi: `app/src/main/java/dev/bosz/localfm/SearchEngine.kt`.
-- Source SHA-256 sau mutation: `cdeae17e14b232f4facc136f2a493beba6bf4a2230998038c35d0c2d0fe04fdc`.
-- SearchEngine Cloud blob SHA: `4aa844ac297dbb49bbfd8bc3a433b43a2e929566`.
-- Build script không thay đổi; local SHA-256 được báo cáo: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
-- Source mutation: **PASS**.
-- Release build/install: **PASS**, Gradle `BUILD SUCCESSFUL`.
-- Runtime smoke: **PASS**, PID `30357`, version `0.8.7-icon-media-studio`.
-- Release APK SHA-256: `7e7729447d03ed4824b16f9bc3c7ff1b43971deb2d67ee6a793e9b503f82fcdc`.
-- Backup session: `~/None/backup/local-fm/20261223T181001Z-31476/`.
-- Cloud push được người vận hành báo cáo thành công, commit `d52aec43345cccc8a7050658fb1934f3c6f1eeab`.
-
-### Nghiệm thu giao diện và tìm kiếm
-
-- Ngày 2026-12-24, Bosz xác nhận UI đạt và chức năng Search hoạt động đạt.
-- Unified Search Stage 4A: **PASS theo xác nhận của người vận hành**, kết hợp bằng chứng source mutation, Release build/install và runtime smoke ở trên.
-- Không suy rộng xác nhận này thành kiểm thử toàn bộ tình huống biên của mọi provider, mọi occurrence hoặc mọi loại nội dung.
-- Kiểm thử chi tiết từng trường hợp SAF duplicate occurrence và từng engine nội dung chưa có log độc lập trong checkpoint này.
-
-### Bước tiếp theo — Search & Coordination
-
-1. Storage Analyzer: khảo sát và hoàn thiện trang hiện có, bảo toàn `StorageAnalyzerEngine`; tập trung tính đúng của snapshot, phân vùng dữ liệu, preview/dry-run, xác nhận thao tác phá hủy và undo.
-2. Transfer Center: khảo sát trang hiện có và `FileTransferEngine`; source hiện chỉ thể hiện tác vụ đang chạy, chưa có queue/history/retry độc lập.
-3. Không giả lập queue, lịch sử hoặc retry nếu engine chưa cung cấp dữ liệu và API tương ứng.
-4. Chưa thay đổi source ở checkpoint này. Chờ duyệt phạm vi triển khai tiếp theo.
 
 ## Storage Analyzer — scan completeness correction — 20261223T183716Z-14073
 
@@ -659,3 +629,16 @@ Ràng buộc:
 - Release build/install: **FAIL**, exit `1`.
 - Runtime chức năng Analyzer sau mutation: **UNKNOWN**, chờ kiểm tra trực tiếp trên thiết bị.
 - Reorg stale-preview/undo và duplicate scan failure classification chưa được sửa trong checkpoint này; không được coi là PASS.
+
+## Storage Analyzer — callback và scan concurrency correction — 20261223T235304Z-30157
+
+- Cloud baseline: `main @ 223c915877fbb05fe6915557ad6d01b7411180c0`.
+- `rebuildAsync`: chuyển `onScanResult` lên trước `onDone`, giữ trailing lambda hai tham số của Search và AI.
+- Scan LOCAL: `AtomicBoolean` cho completeness; `AtomicReference` cho lỗi đầu tiên.
+- Worker error ghi bằng `compareAndSet`, không ghi đè lỗi đã ghi nhận.
+- Source mutation: PASS.
+- SearchIndexStore SHA-256: `c0345c24db63acdaca96b395faaa79f67a2158abb5ef056286b62ecba4c69590`.
+- Progress duplicate checkpoint: `REMOVED_EXACT_DUPLICATE`.
+- Release build/install: **PASS**, exit `0`.
+- Runtime Analyzer: UNKNOWN cho đến khi Release build/install và kiểm tra thiết bị đạt.
+
