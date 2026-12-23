@@ -1389,19 +1389,29 @@ object FileTransferEngine {
 
                     is ClipboardItem.Saf -> {
                         val sItem = entry.item
-                        if (sItem.isDir && (dest.docId == sItem.docId || dest.docId.startsWith(sItem.docId + "/"))) {
-                            fail++
-                            recordErr("Không thể dán thư mục vào chính nó (${sItem.name})")
-                            continue
-                        }
-                        val srcParentId = sItem.docId.substringBeforeLast('/', "")
-                        if (mode == ClipboardMode.CUT && srcParentId == dest.docId) {
+                        if (
+                            mode == ClipboardMode.CUT &&
+                            entry.treeUri == dest.treeUri &&
+                            sItem.parentDocumentId != null &&
+                            sItem.parentDocumentId == dest.docId
+                        ) {
                             skipped++
                             continue
                         }
                         val tracker = SafEntryTracker(safRoot = sItem)
                         val jobs = ArrayList<SafWriteJob>()
                         val prepRes = runCatching {
+                            if (sItem.isDir && entry.treeUri == dest.treeUri) {
+                                val destInsideSource = TermuxSafOps.isSameOrDescendant(
+                                    appCtx,
+                                    entry.treeUri,
+                                    sItem.docId,
+                                    dest.docId
+                                ).getOrThrow()
+                                if (destInsideSource) {
+                                    error("Không thể dán thư mục vào chính nó hoặc thư mục con (${sItem.name})")
+                                }
+                            }
                             val topName = TermuxSafOps.uniqueSafName(appCtx, dest.treeUri, dest.docId, sItem.name)
                             if (sItem.isDir) {
                                 val topDocId = createSafDir(dest.docId, topName)
