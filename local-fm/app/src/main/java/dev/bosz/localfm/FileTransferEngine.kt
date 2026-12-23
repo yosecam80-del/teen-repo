@@ -1213,9 +1213,16 @@ object FileTransferEngine {
                                         tr.safRoot != null -> {
                                             val treeUri = tr.safTreeUri
                                                 ?: error("Thiếu tree URI của nguồn SAF; giữ nguyên nguồn")
-                                            TermuxSafOps.removeSafOccurrence(
-                                                appCtx, treeUri, tr.safRoot
-                                            ).getOrThrow()
+                                            try {
+                                                TermuxSafOps.removeSafOccurrence(
+                                                    appCtx, treeUri, tr.safRoot
+                                                ).getOrThrow()
+                                            } catch (cause: Throwable) {
+                                                throw IllegalStateException(
+                                                    "Gỡ occurrence SAF thất bại: name=${tr.safRoot.name}; docId=${tr.safRoot.docId}; parentDocumentId=${tr.safRoot.parentDocumentId}; treeUri=$treeUri; cause=${cause.javaClass.simpleName}: ${cause.message}",
+                                                    cause
+                                                )
+                                            }
                                             removedSafOccurrenceKeys.add(
                                                 ClipboardItem.Saf(treeUri, tr.safRoot).key
                                             )
@@ -1594,9 +1601,16 @@ object FileTransferEngine {
                                         tr.safRoot != null -> {
                                             val treeUri = tr.safTreeUri
                                                 ?: error("Thiếu tree URI của nguồn SAF; giữ nguyên nguồn")
-                                            TermuxSafOps.removeSafOccurrence(
-                                                appCtx, treeUri, tr.safRoot
-                                            ).getOrThrow()
+                                            try {
+                                                TermuxSafOps.removeSafOccurrence(
+                                                    appCtx, treeUri, tr.safRoot
+                                                ).getOrThrow()
+                                            } catch (cause: Throwable) {
+                                                throw IllegalStateException(
+                                                    "Gỡ occurrence SAF thất bại: name=${tr.safRoot.name}; docId=${tr.safRoot.docId}; parentDocumentId=${tr.safRoot.parentDocumentId}; treeUri=$treeUri; cause=${cause.javaClass.simpleName}: ${cause.message}",
+                                                    cause
+                                                )
+                                            }
                                             removedSafOccurrenceKeys.add(
                                                 ClipboardItem.Saf(treeUri, tr.safRoot).key
                                             )
@@ -1984,9 +1998,16 @@ object FileTransferEngine {
                                         tr.safRoot != null -> {
                                             val treeUri = tr.safTreeUri
                                                 ?: error("Thiếu tree URI của nguồn SAF; giữ nguyên nguồn")
-                                            TermuxSafOps.removeSafOccurrence(
-                                                appCtx, treeUri, tr.safRoot
-                                            ).getOrThrow()
+                                            try {
+                                                TermuxSafOps.removeSafOccurrence(
+                                                    appCtx, treeUri, tr.safRoot
+                                                ).getOrThrow()
+                                            } catch (cause: Throwable) {
+                                                throw IllegalStateException(
+                                                    "Gỡ occurrence SAF thất bại: name=${tr.safRoot.name}; docId=${tr.safRoot.docId}; parentDocumentId=${tr.safRoot.parentDocumentId}; treeUri=$treeUri; cause=${cause.javaClass.simpleName}: ${cause.message}",
+                                                    cause
+                                                )
+                                            }
                                             removedSafOccurrenceKeys.add(
                                                 ClipboardItem.Saf(treeUri, tr.safRoot).key
                                             )

@@ -594,6 +594,7 @@ fun LocalFmApp(
             onDone = { sum ->
                 activeTransfer = null
                 activeTransferHandle = null
+                TransferFailureReporter.publish(context, clip.mode, destDir.name, sum, clip.items)
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
                 if (sum.removedSafOccurrenceKeys.isNotEmpty()) {
                     pruneSafClipboardOccurrences(sum.removedSafOccurrenceKeys)
@@ -630,6 +631,7 @@ fun LocalFmApp(
             onDone = { sum ->
                 activeTransfer = null
                 activeTransferHandle = null
+                TransferFailureReporter.publish(context, clip.mode, dest.label, sum, clip.items)
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
                 if (sum.removedSafOccurrenceKeys.isNotEmpty()) {
                     pruneSafClipboardOccurrences(sum.removedSafOccurrenceKeys)
@@ -716,6 +718,7 @@ fun LocalFmApp(
             onDone = { sum ->
                 activeTransfer = null
                 activeTransferHandle = null
+                TransferFailureReporter.publish(context, clipMode, dest.label, sum, entries)
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
                 if (sum.removedSafOccurrenceKeys.isNotEmpty()) {
                     pruneSafClipboardOccurrences(sum.removedSafOccurrenceKeys)
