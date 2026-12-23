@@ -1375,6 +1375,7 @@ object SearchEngine {
                         val needDoc = searchContent && tokens.isNotEmpty()
                         val needOcrImg = searchImages && tokens.isNotEmpty()
                         val needOcrVid = searchVideos && tokens.isNotEmpty()
+                        val needAudio = searchAudio && (tokens.isNotEmpty() || parsed.phrases.isNotEmpty())
                         val needAi = searchAi && query.trim().length >= 2 && Siglip2Engine.isModelReady()
                         val qVec = if (needAi) Siglip2Engine.encodeText(query.trim()) else null
                         val aiErrNote = when {
@@ -1403,7 +1404,7 @@ object SearchEngine {
                                 val item = SafItem(docId = se.docId, uri = docUri, name = se.name, mimeType = mime, isDir = se.isDir, size = se.size, lastModified = se.lastModified, parentDocumentId = se.parentDocId)
                                 val sc = matchScoreSmart(se.name, se.normName, normalizeVietnamese(se.relPath), parsed)
                                 if (sc >= 0) hitMap[se.docId] = SearchHit.Saf(termuxTreeUri, item, se.relPath, sc + 100)
-                                if (!se.isDir && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {
+                                if (!se.isDir && (needDoc || needOcrImg || needOcrVid || needAudio || (needAi && qVec != null))) {
                                     candidates.add(item to se.relPath)
                                 }
                             }
@@ -1429,7 +1430,7 @@ object SearchEngine {
                                     ) {
                                         val sc = matchScoreSmart(it.name, normalizeVietnamese(it.name), normalizeVietnamese(rel), parsed)
                                         if (sc >= 0) hitMap[it.docId] = SearchHit.Saf(termuxTreeUri, it, rel, sc + 100)
-                                        if (!it.isDir && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {
+                                        if (!it.isDir && (needDoc || needOcrImg || needOcrVid || needAudio || (needAi && qVec != null))) {
                                             candidates.add(it to rel)
                                         }
                                     }
@@ -1451,7 +1452,7 @@ object SearchEngine {
                         }
 
                         // Quet sau noi dung / OCR / Video / AI cho Termux (co cache SQLite theo tien to saf:)
-                        if (candidates.isNotEmpty() && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {
+                        if (candidates.isNotEmpty() && (needDoc || needOcrImg || needOcrVid || needAudio || (needAi && qVec != null))) {
                             val ftsDb = if (needDoc) ContentFtsDb.get(appCtx) else null
                             val ftsMeta = ftsDb?.loadMetaMap() ?: HashMap()
                             val ocrDb = if (needOcrImg || needOcrVid) MediaOcrDb.get(appCtx) else null
@@ -1491,7 +1492,7 @@ object SearchEngine {
                                         }
                                     }
                                 }
-                                if (searchAudio && (tokens.isNotEmpty() || parsed.phrases.isNotEmpty())) {
+                                if (needAudio) {
                                     for (au in AudioAsrDb.get(appCtx).searchAudio(parsed.includeTokens, "saf:", 80, parsed.phrases, parsed.excludeTokens)) {
                                         val pair = candByKey[au.path] ?: continue
                                         val (it, rel) = pair
@@ -1652,6 +1653,7 @@ object SearchEngine {
                         val needDoc = searchContent && tokens.isNotEmpty()
                         val needOcrImg = searchImages && tokens.isNotEmpty()
                         val needOcrVid = searchVideos && tokens.isNotEmpty()
+                        val needAudio = searchAudio && (tokens.isNotEmpty() || parsed.phrases.isNotEmpty())
                         val needAi = searchAi && query.trim().length >= 2 && Siglip2Engine.isModelReady()
                         val qVec = if (needAi) Siglip2Engine.encodeText(query.trim()) else null
                         val aiErrNote = when {
@@ -1679,7 +1681,7 @@ object SearchEngine {
                                 val item = DeepItem(de.path, de.name, de.isDir, de.size, de.lastModified, true, true)
                                 val sc = matchScoreSmart(de.name, de.normName, normalizeVietnamese(de.parent.substringAfterLast('/')), parsed)
                                 if (sc >= 0) hitMap[de.path] = SearchHit.Deep(item, sc + 100)
-                                if (!de.isDir && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {
+                                if (!de.isDir && (needDoc || needOcrImg || needOcrVid || needAudio || (needAi && qVec != null))) {
                                     candidates.add(item)
                                 }
                             }
@@ -1700,7 +1702,7 @@ object SearchEngine {
                                     ) {
                                         val sc = matchScoreSmart(it.name, normalizeVietnamese(it.name), normalizeVietnamese(dir.substringAfterLast('/')), parsed)
                                         if (sc >= 0) hitMap[it.path] = SearchHit.Deep(it, sc + 100)
-                                        if (!it.isDir && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {
+                                        if (!it.isDir && (needDoc || needOcrImg || needOcrVid || needAudio || (needAi && qVec != null))) {
                                             candidates.add(it)
                                         }
                                     }
@@ -1718,7 +1720,7 @@ object SearchEngine {
                         }
 
                         // Quet sau noi dung / OCR / Video / AI cho Vung sau (co cache SQLite theo tien to deep:)
-                        if (candidates.isNotEmpty() && (needDoc || needOcrImg || needOcrVid || (needAi && qVec != null))) {
+                        if (candidates.isNotEmpty() && (needDoc || needOcrImg || needOcrVid || needAudio || (needAi && qVec != null))) {
                             val ftsDb = if (needDoc) ContentFtsDb.get(appCtx) else null
                             val ftsMeta = ftsDb?.loadMetaMap() ?: HashMap()
                             val ocrDb = if (needOcrImg || needOcrVid) MediaOcrDb.get(appCtx) else null
@@ -1756,7 +1758,7 @@ object SearchEngine {
                                         }
                                     }
                                 }
-                                if (searchAudio && (tokens.isNotEmpty() || parsed.phrases.isNotEmpty())) {
+                                if (needAudio) {
                                     for (au in AudioAsrDb.get(appCtx).searchAudio(parsed.includeTokens, "deep:", 80, parsed.phrases, parsed.excludeTokens)) {
                                         val it = candByKey[au.path] ?: continue
                                         val prev = hitMap[it.path]
