@@ -360,7 +360,11 @@ class MainActivity : ComponentActivity() {
     private fun refreshState() {
         hasStoragePerm.value = checkStoragePermission()
         termuxTreeUri.value = loadTermuxTreeUri()
-        termuxRunPermission.value = DeepBridgeClient.hasTermuxRunPermission(this)
+        val runPermissionGranted = DeepBridgeClient.hasTermuxRunPermission(this)
+        termuxRunPermission.value = runPermissionGranted
+        if (!runPermissionGranted) {
+            termuxProbeStatus.value = "UNKNOWN"
+        }
         storageInfo.value = readStorageInfo()
     }
 
