@@ -8,6 +8,37 @@ Các chức năng quản lý tệp cốt lõi hoạt động độc lập với 
 
 Các năng lực sản phẩm được tổ chức quanh năm thuộc tính chất lượng: tốc độ, độ chính xác, khả năng thông minh, độ mượt và mức độ hoàn thiện.
 
+
+<!-- BOSZ-PRODUCT-OUTCOME:START -->
+### 1.1. Hợp đồng đầu ra sản phẩm đã chốt
+
+Local FM là **một ứng dụng thống nhất quản lý ba vùng dữ liệu LOCAL, TERMUX và DEEP**. Tính thống nhất nằm ở trải nghiệm và khả năng phối hợp chức năng; không đồng nghĩa ba vùng dùng chung một cơ chế truy cập hoặc quản lý dữ liệu.
+
+**Mỗi vùng giữ cơ chế quản lý riêng:**
+- LOCAL được quản lý bằng cơ chế truy cập lưu trữ Android phù hợp với quyền được cấp.
+- TERMUX được quản lý qua SAF và DocumentsProvider.
+- DEEP được quản lý qua cầu nối tiến trình Termux.
+- Mỗi vùng có không gian Media và luồng quản lý Media riêng, phù hợp với cơ chế truy cập của vùng đó.
+
+**Chuyển dữ liệu liên vùng:**
+- Ứng dụng phải hỗ trợ luồng chuyển dữ liệu giữa các vùng theo các cặp nguồn–đích được hỗ trợ.
+- Luồng chuyển phải nhanh, mượt và chính xác; phải bảo toàn đúng dữ liệu, vị trí và ngữ nghĩa thao tác của nguồn/đích.
+- Không đánh đồng sao chép, di chuyển, xóa tài liệu và gỡ occurrence; mỗi thao tác phải giữ đúng ngữ nghĩa của vùng lưu trữ tương ứng.
+
+**Chuẩn chất lượng bắt buộc cho từng tính năng/chức năng:**
+
+Mỗi tính năng phải đồng thời đáp ứng đầy đủ cả năm tiêu chí, không chia nhỏ để tính năng này đạt tiêu chí này còn tính năng khác đạt tiêu chí khác:
+1. **Nhanh:** phản hồi và xử lý nhanh.
+2. **Chính xác:** kết quả và thao tác đúng dữ liệu, đúng ngữ nghĩa.
+3. **Mượt:** luồng thao tác liền mạch, không gây gián đoạn bất hợp lý.
+4. **Thông minh:** hiểu đúng ngữ cảnh và xử lý phù hợp.
+5. **Chất lượng cao:** hoàn thiện, ổn định và đáng tin cậy.
+
+Năm tiêu chí là điều kiện đồng thời áp dụng cho từng tính năng, không phải điểm cộng bù trừ giữa các tính năng.
+
+**Nguyên tắc nghiệm thu:** sự tồn tại của màn hình, class, engine hoặc call-site chỉ chứng minh có thành phần source; không tự chứng minh tính năng đạt chuẩn. Mỗi kết luận PASS phải có bằng chứng phù hợp ở cấp source, kiểm thử hoặc runtime. Khi chưa có bằng chứng, trạng thái phải là UNKNOWN hoặc chưa nghiệm thu.
+
+<!-- BOSZ-PRODUCT-OUTCOME:END -->
 ## 2. Mô hình ba vùng dữ liệu
 
 ### 2.1. LOCAL

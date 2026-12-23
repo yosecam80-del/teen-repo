@@ -230,3 +230,21 @@ Nhật ký build, lệnh Termux, quy trình kiểm thử, kết quả runtime, c
 - Cloud commit được báo cáo: `11614d8d998035e404d6793d5b174c249ce1fe90`.
 - Cloud `MainActivity.kt` đã đối chiếu trùng nội dung source patch.
 - Cập nhật này chỉ ghi nhận bằng chứng build, runtime và kiểm thử quyền; không thay đổi quyết định kiến trúc.
+
+<!-- BOSZ-PRODUCT-OUTCOME:START -->
+## 13. Chốt yêu cầu đầu ra sản phẩm — 2026-12-23
+
+Bosz đã chốt hợp đồng đầu ra sản phẩm gồm các điểm:
+
+- Một ứng dụng thống nhất quản lý ba vùng LOCAL, TERMUX và DEEP; mỗi vùng giữ cơ chế quản lý riêng.
+- Mỗi vùng có không gian Media và luồng quản lý Media riêng.
+- Chuyển dữ liệu giữa các vùng phải nhanh, mượt và chính xác.
+- Mỗi tính năng/chức năng phải đồng thời đạt đủ năm tiêu chí: nhanh, chính xác, mượt, thông minh và chất lượng cao.
+- Không dùng kết quả tốt của tính năng này để bù cho tiêu chí chưa đạt ở tính năng khác.
+
+Đây là yêu cầu sản phẩm đã được người vận hành chốt, không phải bằng chứng rằng toàn bộ source hoặc runtime đã đáp ứng.
+
+**Trạng thái nghiệm thu:** UNKNOWN. Chưa có ma trận kiểm thử đầy đủ chứng minh từng tính năng đạt đồng thời cả năm tiêu chí. Các checkpoint build, permission và transfer đã ghi ở trên chỉ có phạm vi bằng chứng riêng của chúng; không được suy rộng thành nghiệm thu toàn sản phẩm.
+
+Bước tiếp theo là lập bản đồ tính năng theo vùng, cơ chế quản lý, Media và luồng chuyển dữ liệu; sau đó xác định bằng chứng nghiệm thu cho từng tiêu chí.
+<!-- BOSZ-PRODUCT-OUTCOME:END -->
