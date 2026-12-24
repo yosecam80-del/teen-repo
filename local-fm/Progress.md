@@ -816,3 +816,25 @@ Ràng buộc:
   2. Chuẩn hóa ngôn ngữ giao diện sang tiếng Việt thuần; giữ nguyên các định danh kỹ thuật cần thiết.
 - Hai cải tiến trên là backlog chờ duyệt thiết kế và phạm vi; chưa được coi là lỗi làm Page 1 mất PASS.
 - Không sửa source, Anchor, engine, dependency hoặc build script trong checkpoint nghiệm thu này.
+
+
+## Home Dashboard + Vietnamese UI normalization — 20261224T170120Z-5201
+
+- Cloud baseline: `main`.
+- Anchor.md blob SHA trước mutation: `b9ad11f18b8107846da8b1aba86b8fc510c328c8`.
+- Progress.md blob SHA trước mutation: `f08996dd253c7a9c8cb3e532f75bcb34baca4779`.
+- Phạm vi Home: bỏ Lịch sử tác vụ khỏi nội dung Home; thêm mục Lịch sử tác vụ vào menu ba chấm góc phải.
+- Lịch sử tiếp tục dùng `TransferCenterPanel` và `TransferHistoryStore` hiện hữu; không tạo persistence mới, không sửa `FileTransferEngine` hoặc semantics chuyển dữ liệu.
+- Chuẩn hóa nhãn, thông báo, trạng thái và báo cáo pha tiếng Anh trong các giao diện đã khảo sát; giữ nguyên định danh API/giao thức, tên vùng dữ liệu và định dạng kỹ thuật cần thiết.
+- Source mutation: **FAIL (exit 3)**.
+- Release build/install: **SKIPPED**.
+- Build session: `UNKNOWN`.
+- Build output: `/data/data/com.termux/files/home/None/tmp/local-fm/20261224T170120Z-5201/release-install.log`.
+- Runtime check: `UNKNOWN`.
+- APK SHA-256: `UNKNOWN`.
+- `artifacts/build.sh` SHA-256 trước/sau: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e` / `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Build script không được chỉnh sửa.
+- Backup session: `/data/data/com.termux/files/home/None/backup/local-fm/20261224T170120Z-5201`.
+- File kiến trúc cập nhật: `Anchor.md`; Progress ghi trạng thái và bằng chứng phiên này.
+- File source trong phạm vi: `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`, `app/src/main/java/dev/bosz/localfm/PermissionDashboardUi.kt`, `app/src/main/java/dev/bosz/localfm/SearchUi.kt`, `app/src/main/java/dev/bosz/localfm/SearchEngine.kt`, `app/src/main/java/dev/bosz/localfm/FileOps.kt`, `app/src/main/java/dev/bosz/localfm/MediaViewerUi.kt`, `app/src/main/java/dev/bosz/localfm/StorageAnalyzerUi.kt`, `app/src/main/java/dev/bosz/localfm/WebRunnerUi.kt`, `app/src/main/java/dev/bosz/localfm/DocumentStudioUi.kt`, `app/src/main/java/dev/bosz/localfm/MediaStudioUi.kt`, `app/src/main/java/dev/bosz/localfm/WhitelistUi.kt`, `app/src/main/java/dev/bosz/localfm/TransferFailureReporter.kt`, `app/src/main/java/dev/bosz/localfm/AiIndexService.kt`.
+- UI acceptance sau cài đặt: **UNKNOWN**, chờ người vận hành kiểm tra trực tiếp Home, menu ba chấm, Trung tâm chuyển dữ liệu và các trang có chuỗi giao diện được chuẩn hóa.
