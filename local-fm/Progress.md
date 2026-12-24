@@ -719,3 +719,21 @@ Ràng buộc:
 3. Xác định dữ liệu/API hiện có có thể tái sử dụng cho queue, history và retry; không dựng dữ liệu giả hoặc retry khi thiếu thông tin nguồn/đích an toàn.
 4. Đề xuất kiến trúc và phạm vi triển khai trước khi mutation source.
 5. Giữ nguyên semantics COPY/MOVE/DELETE, LOCAL/TERMUX/DEEP và SAF occurrence.
+
+## Transfer Center Stage A — Task Registry + History — 20261224T012849Z-21664
+
+- Cloud baseline: `main @ 64394f1c52e4c09ecfece499a2a9b25ac187a6ea`.
+- Phạm vi: Task Registry + History; giữ một tác vụ đang chạy, không tạo queue hoặc retry.
+- Source mutation: **PASS**, exit `0`.
+- File dự kiến/đã chạm khi mutation PASS: `FileBrowserUi.kt`, `TransferHistoryStore.kt` (mới), `Anchor.md`.
+- Registry: SharedPreferences + JSON, giới hạn 50 bản ghi; trạng thái RUNNING/CANCELLING/SUCCESS/PARTIAL/FAILED/CANCELLED.
+- Metadata lịch sử không lưu source path, file name, document ID hoặc SAF URI.
+- Tác vụ còn chạy khi app khởi động lại được đánh dấu gián đoạn; không tự replay.
+- Release build/install: **PASS**, exit `0`.
+- `artifacts/build.sh` SHA-256 trước/sau: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e` / `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Build script có thay đổi: **KHÔNG**.
+- Build log: `GRADLE_FULL_LOG=/data/data/com.termux/files/home/None/tmp/local-fm/20261224T012849Z-21713/gradle-full.log`.
+- APK SHA-256 output: `APK_SHA256=840addb134ab4884821926c040dbd1a45ccc090a540acd17cd58efae20587a1f  /data/data/com.termux/files/home/teen-repo/local-fm/app/build/outputs/apk/release/app-release.apk`.
+- APK backup trước build: `/data/data/com.termux/files/home/None/backup/local-fm/20261224T012849Z-21664/app-release.apk.before`.
+- Nghiệm thu UI/lịch sử trên thiết bị: **UNKNOWN**, chờ Bosz kiểm tra trực tiếp.
+- Queue thật và Retry: **CHƯA TRIỂN KHAI**; cần scheduler và per-item outcomes riêng.

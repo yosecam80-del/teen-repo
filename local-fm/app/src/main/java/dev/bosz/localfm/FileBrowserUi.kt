@@ -258,6 +258,34 @@ fun LocalFmApp(
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var activeTransfer by remember { mutableStateOf<TransferProgress?>(null) }
     var activeTransferHandle by remember { mutableStateOf<TransferHandle?>(null) }
+
+    var activeTransferTaskId by remember { mutableStateOf<String?>(null) }
+    var transferHistory by remember { mutableStateOf(TransferHistoryStore.load(context)) }
+
+    fun beginTrackedTransfer(): String {
+        val id = java.util.UUID.randomUUID().toString()
+        activeTransferTaskId = id
+        transferHistory = TransferHistoryStore.start(context, id)
+        return id
+    }
+
+    fun finishTrackedTransfer(taskId: String, summary: TransferSummary) {
+        transferHistory = TransferHistoryStore.complete(
+            context = context,
+            taskId = taskId,
+            progress = activeTransfer,
+            summary = summary
+        )
+        if (activeTransferTaskId == taskId) {
+            activeTransferTaskId = null
+        }
+    }
+
+    fun cancelTrackedTransfer() {
+        activeTransferHandle?.cancel()
+        val id = activeTransferTaskId ?: return
+        transferHistory = TransferHistoryStore.markCancelling(context, id)
+    }
     var metaVersion by remember { mutableStateOf(0) }
     val selectedMainTab = when {
         showTransferCenter -> MainTab.TRANSFER
@@ -740,6 +768,7 @@ fun LocalFmApp(
             return
         }
         val verb = if (clip.mode == ClipboardMode.COPY) "chép" else "dời"
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runPasteToLocal(
             context = context,
             mode = clip.mode,
@@ -748,6 +777,7 @@ fun LocalFmApp(
             onProgress = { activeTransfer = it },
             onBeforeDismiss = { refreshVisible(silent = true) },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 TransferFailureReporter.publish(context, clip.mode, destDir.name, sum, clip.items)
@@ -774,6 +804,7 @@ fun LocalFmApp(
         val clip = clipboard ?: return
         if (activeTransfer != null) return
         val verb = if (clip.mode == ClipboardMode.COPY) "chép" else "dời"
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runPasteToSaf(
             context = context,
             mode = clip.mode,
@@ -785,6 +816,7 @@ fun LocalFmApp(
                 refreshVisible(silent = true)
             },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 TransferFailureReporter.publish(context, clip.mode, dest.label, sum, clip.items)
@@ -808,12 +840,14 @@ fun LocalFmApp(
 
     fun deleteLocalFiles(targets: List<File>) {
         if (targets.isEmpty() || activeTransfer != null) return
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runDeleteLocal(
             targets = targets,
             context = context,
             onProgress = { activeTransfer = it },
             onBeforeDismiss = { refreshVisible(silent = true) },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 clipboard?.let { c ->
@@ -835,6 +869,7 @@ fun LocalFmApp(
         if (activeTransfer != null) return
         val cm = if (isMove) ClipboardMode.CUT else ClipboardMode.COPY
         val verb = if (isMove) "dời" else "chép"
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runPasteToLocal(
             context = context,
             mode = cm,
@@ -843,6 +878,7 @@ fun LocalFmApp(
             onProgress = { activeTransfer = it },
             onBeforeDismiss = { refreshVisible(silent = true) },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 val sec = String.format(java.util.Locale.US, "%.1fs", sum.elapsedMs / 1000.0)
@@ -860,6 +896,7 @@ fun LocalFmApp(
         if (clip.items.isEmpty() || activeTransfer != null) return
         val entries = clip.items
         val clipMode = clip.mode
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runPasteToDeep(
             context = context,
             mode = clipMode,
@@ -872,6 +909,7 @@ fun LocalFmApp(
                 refreshVisible(silent = true)
             },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 TransferFailureReporter.publish(context, clipMode, dest.label, sum, entries)
@@ -894,6 +932,7 @@ fun LocalFmApp(
 
     fun deleteDeepItemsWithUi(targets: List<DeepItem>, onAfter: () -> Unit) {
         if (targets.isEmpty() || activeTransfer != null) return
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runDeleteDeep(
             targets = targets,
             onProgress = { activeTransfer = it },
@@ -902,6 +941,7 @@ fun LocalFmApp(
                 refreshVisible(silent = true)
             },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 if (sum.ok > 0 && !sum.cancelled && sum.fail == 0) {
@@ -927,6 +967,7 @@ fun LocalFmApp(
 
     fun deleteSafItemsWithUi(targets: List<SafItem>, onAfter: () -> Unit) {
         if (targets.isEmpty() || activeTransfer != null) return
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runDeleteSaf(
             context = context,
             targets = targets,
@@ -936,6 +977,7 @@ fun LocalFmApp(
                 refreshVisible(silent = true)
             },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 if (sum.deletedSafIds.isNotEmpty()) pruneSafClipboard(sum.deletedSafIds)
@@ -1080,6 +1122,7 @@ fun LocalFmApp(
 
     fun exportSafItemWithUi(treeUri: android.net.Uri, item: SafItem, destDir: File) {
         if (activeTransfer != null) return
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runPasteToLocal(
             context = context,
             mode = ClipboardMode.COPY,
@@ -1088,6 +1131,7 @@ fun LocalFmApp(
             onProgress = { activeTransfer = it },
             onBeforeDismiss = { refreshVisible(silent = true) },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 statusText = when {
@@ -1102,6 +1146,7 @@ fun LocalFmApp(
     fun importLocalToSafWithUi(treeUri: android.net.Uri, parentDocId: String, src: File, onAfter: () -> Unit) {
         if (activeTransfer != null) return
         val dest = SafPasteDest(treeUri, parentDocId, "Termux ~/", onAfter)
+        val transferTaskId = beginTrackedTransfer()
         activeTransferHandle = FileTransferEngine.runPasteToSaf(
             context = context,
             mode = ClipboardMode.COPY,
@@ -1113,6 +1158,7 @@ fun LocalFmApp(
                 refreshVisible(silent = true)
             },
             onDone = { sum ->
+                finishTrackedTransfer(transferTaskId, sum)
                 activeTransfer = null
                 activeTransferHandle = null
                 statusText = when {
@@ -2066,7 +2112,8 @@ fun LocalFmApp(
                 TransferCenterPanel(
                     progress = activeTransfer,
                     clipboardCount = clipboard?.items?.size ?: 0,
-                    onCancel = { activeTransferHandle?.cancel() }
+                    history = transferHistory,
+                    onCancel = { cancelTrackedTransfer() }
                 )
             } else {
             when (mode) {
@@ -2358,6 +2405,7 @@ fun LocalFmApp(
                     onDeleteLocalPaths = { paths, after ->
                         val targets = paths.map { File(it) }
                         if (targets.isNotEmpty() && activeTransfer == null) {
+                            val transferTaskId = beginTrackedTransfer()
                             activeTransferHandle = FileTransferEngine.runDeleteLocal(
                                 targets = targets,
                                 context = context,
@@ -2367,6 +2415,7 @@ fun LocalFmApp(
                                     refreshVisible(silent = true)
                                 },
                                 onDone = { sum ->
+                                    finishTrackedTransfer(transferTaskId, sum)
                                     activeTransfer = null
                                     activeTransferHandle = null
                                     statusText = when {
@@ -2418,6 +2467,7 @@ fun LocalFmApp(
                     onDeleteLocalPaths = { paths, after ->
                         val targets = paths.map { File(it) }
                         if (targets.isNotEmpty() && activeTransfer == null) {
+                            val transferTaskId = beginTrackedTransfer()
                             activeTransferHandle = FileTransferEngine.runDeleteLocal(
                                 targets = targets,
                                 context = context,
@@ -2427,6 +2477,7 @@ fun LocalFmApp(
                                     refreshVisible(silent = true)
                                 },
                                 onDone = { sum ->
+                                    finishTrackedTransfer(transferTaskId, sum)
                                     activeTransfer = null
                                     activeTransferHandle = null
                                     statusText = when {
@@ -3053,7 +3104,7 @@ fun LocalFmApp(
     if (!showTransferCenter) {
         TransferProgressOverlay(
             progress = activeTransfer,
-            onCancel = { activeTransferHandle?.cancel() }
+            onCancel = { cancelTrackedTransfer() }
         )
     }
 
@@ -3235,6 +3286,7 @@ private fun FileListRow(
 private fun TransferCenterPanel(
     progress: TransferProgress?,
     clipboardCount: Int,
+    history: List<TransferTaskRecord>,
     onCancel: () -> Unit
 ) {
     Column(
@@ -3245,22 +3297,39 @@ private fun TransferCenterPanel(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Transfer Center", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Transfer Center",
+            color = TextMain,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold
+        )
+
         if (progress == null) {
-            Text("Hiện không có tác vụ chuyển dữ liệu đang chạy.", color = TextSub, fontSize = 13.sp)
-            Text("Khay nhớ tạm: $clipboardCount mục", color = TextMain, fontSize = 13.sp)
             Text(
-                "Trang này hiển thị trạng thái tác vụ đang chạy; engine hiện chưa cung cấp hàng đợi, lịch sử hoặc retry.",
+                "Hiện không có tác vụ chuyển dữ liệu đang chạy.",
                 color = TextSub,
-                fontSize = 11.sp
+                fontSize = 13.sp
+            )
+            Text(
+                "Khay nhớ tạm: $clipboardCount mục",
+                color = TextMain,
+                fontSize = 13.sp
             )
         } else {
             val fraction = if (progress.totalBytes > 0L) {
-                (progress.doneBytes.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+                (progress.doneBytes.toFloat() / progress.totalBytes.toFloat())
+                    .coerceIn(0f, 1f)
             } else if (progress.totalItems > 0) {
-                (progress.doneItems.toFloat() / progress.totalItems.toFloat()).coerceIn(0f, 1f)
+                (progress.doneItems.toFloat() / progress.totalItems.toFloat())
+                    .coerceIn(0f, 1f)
             } else 0f
-            Text(progress.destLabel, color = AccentBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+
+            Text(
+                progress.destLabel,
+                color = AccentBlue,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
             Text(
                 if (progress.scanning) "Đang quét dữ liệu…" else progress.currentItem,
                 color = TextMain,
@@ -3268,6 +3337,7 @@ private fun TransferCenterPanel(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3282,19 +3352,26 @@ private fun TransferCenterPanel(
                         .background(AccentBlue)
                 )
             }
+
             Text(
-                "${progress.doneItems}/${progress.totalItems} mục • ${FileOps.formatSize(progress.doneBytes)} / ${FileOps.formatSize(progress.totalBytes)}",
+                "${progress.doneItems}/${progress.totalItems} mục • " +
+                    "${FileOps.formatSize(progress.doneBytes)} / " +
+                    FileOps.formatSize(progress.totalBytes),
                 color = TextMain,
                 fontSize = 12.sp
             )
             Text(
-                "Tốc độ: ${FileOps.formatSize(progress.speedBytesPerSec)}/s • ${"%.1f".format(progress.itemsPerSec)} mục/s • ${progress.activeThreads} luồng",
+                "Tốc độ: ${FileOps.formatSize(progress.speedBytesPerSec)}/s • " +
+                    "${"%.1f".format(progress.itemsPerSec)} mục/s • " +
+                    "${progress.activeThreads} luồng",
                 color = TextSub,
                 fontSize = 11.sp
             )
+
             if (progress.doneMessage.isNotBlank()) {
                 Text(progress.doneMessage, color = TextSub, fontSize = 11.sp)
             }
+
             Button(
                 onClick = onCancel,
                 enabled = !progress.cancelling && !progress.finished
@@ -3302,6 +3379,100 @@ private fun TransferCenterPanel(
                 Text(if (progress.cancelling) "Đang hủy…" else "Hủy tác vụ")
             }
         }
+
+        Text(
+            "Lịch sử gần đây",
+            color = TextMain,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        if (history.isEmpty()) {
+            Text("Chưa có tác vụ được ghi nhận.", color = TextSub, fontSize = 12.sp)
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(history.take(50), key = { it.id }) { entry ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CardAlt)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                entry.title,
+                                modifier = Modifier.weight(1f),
+                                color = TextMain,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                entry.state.label,
+                                color = TextSub,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        if (entry.destination.isNotBlank()) {
+                            Text(
+                                "Đích: ${entry.destination}",
+                                color = TextSub,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Text(
+                            "${entry.doneItems}/${entry.totalItems} mục • " +
+                                "${entry.successCount} xong • " +
+                                "${entry.skippedCount} bỏ qua • " +
+                                "${entry.failedCount} lỗi",
+                            color = TextMain,
+                            fontSize = 11.sp
+                        )
+
+                        Text(
+                            java.text.DateFormat.getDateTimeInstance(
+                                java.text.DateFormat.SHORT,
+                                java.text.DateFormat.SHORT
+                            ).format(java.util.Date(entry.startedAt)) +
+                                " • " +
+                                String.format(
+                                    java.util.Locale.US,
+                                    "%.1fs",
+                                    entry.elapsedMs / 1000.0
+                                ),
+                            color = TextSub,
+                            fontSize = 10.sp
+                        )
+
+                        if (entry.message.isNotBlank()) {
+                            Text(entry.message, color = TextSub, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            "Lưu tối đa 50 tác vụ gần nhất. Hàng đợi và thử lại chưa thuộc giai đoạn này.",
+            color = TextSub,
+            fontSize = 10.sp
+        )
     }
 }
 

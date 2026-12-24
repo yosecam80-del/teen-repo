@@ -509,3 +509,15 @@ Quyết định triển khai:
 - Không thay `TermuxSafOps`, `DeepBridge` protocol, transfer semantics, Manifest, Gradle, signing, toolchain hoặc `artifacts/build.sh`.
 - Nghiệm thu phải dựa trên Release build/install và kiểm tra thực tế ảnh ở TERMUX/DEEP; source mutation hoặc app launch không tự chứng minh mọi nhánh dữ liệu đã hoàn tất.
 
+## 15. Transfer Center — Stage A: Task Registry + History
+
+Transfer Center Stage A bổ sung định danh và lịch sử tác vụ trên nền `FileTransferEngine` hiện hữu.
+
+- Mỗi lần gọi engine có một task ID riêng.
+- Vòng đời tác vụ gồm `RUNNING`, `CANCELLING`, `SUCCESS`, `PARTIAL`, `FAILED` và `CANCELLED`.
+- Registry lưu tối đa 50 bản ghi gần nhất bằng SharedPreferences + JSON, không cần DataStore, Room hoặc dependency mới.
+- Bản ghi chỉ giữ nhãn thao tác/đích, thời gian và số liệu tổng hợp; không lưu đường dẫn nguồn, tên tệp, document ID, tree URI hoặc SAF URI.
+- Tiến độ đang chạy tiếp tục lấy trực tiếp từ `TransferProgress`; không ghi đĩa theo từng nhịp progress.
+- Tác vụ còn RUNNING/CANCELLING khi ứng dụng khởi động lại được đánh dấu gián đoạn. Không tự phát lại thao tác.
+- Stage A giữ nguyên mô hình một tác vụ đang chạy của UI và toàn bộ semantics COPY/MOVE/DELETE của LOCAL, TERMUX, DEEP.
+- Stage A chưa có scheduler/queue thực, chưa có retry. Retry chỉ được thiết kế khi engine cung cấp kết quả từng mục và đủ dữ liệu để xác minh nguồn/đích an toàn.
