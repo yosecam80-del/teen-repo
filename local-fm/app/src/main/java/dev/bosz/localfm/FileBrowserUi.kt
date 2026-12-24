@@ -3966,6 +3966,7 @@ private fun HomeDashboard(
                 }
             }
         }
+        }
 
         // 3) Thanh be noi dang vien thuoc (Floating Pill Dock): Termux | AI Hub | Vung sau
         Row(
