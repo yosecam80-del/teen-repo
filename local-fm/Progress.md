@@ -684,3 +684,38 @@ Ràng buộc:
 - APK SHA-256: `250f5347e432bc8605a8b8f2ce1c7dd9c6ea08c99d8dd5669093b424113d7732`.
 - Backup session: `~/None/backup/local-fm/20261224T005112Z-12089/`.
 - Functional acceptance: **UNKNOWN** cho đến khi kiểm tra trực tiếp Reorg, Undo và tình huống file bị thay nội dung trên thiết bị.
+
+
+## Storage Analyzer — Reorg/Gom + Undo UI acceptance — 2026-12-24
+
+### Nghiệm thu trực quan
+
+- Cloud baseline: `main @ 8c5d7a0ae978260a7c3214599b793c1a1e6b151d`.
+- Bosz xác nhận trực tiếp: UI luồng Gom và Undo hoạt động đạt.
+- Reorg UI acceptance: **PASS theo xác nhận của người vận hành** trong phạm vi luồng gom và hoàn tác thông thường.
+- Không suy rộng PASS sang kiểm thử file bị thay nội dung, xung đột đường dẫn, phục hồi sau process death hoặc mọi tình huống biên.
+
+### Source và cơ chế đã khảo sát
+
+- `StorageAnalyzerUi.kt`: hiển thị Dry-Run, xác nhận Gom, trạng thái Undo và hộp thoại hoàn tác.
+- `StorageAnalyzerEngine.kt`: inventory fingerprint dùng để phát hiện preview cũ; kiểm tra nguồn/đích trước khi di chuyển.
+- Mỗi tệp được tính SHA-256 trước khi gom, xác minh sau khi gom, kiểm tra trước Undo và xác minh sau khi phục hồi.
+- Undo xử lý theo thứ tự ngược; mục lỗi được giữ lại trong nhật ký để có thể xử lý tiếp.
+- `lastUndoRef` hiện lưu trạng thái Undo trong RAM; chưa phải lịch sử bền vững sau khi tiến trình ứng dụng kết thúc.
+- `artifacts/build.sh` không thay đổi. Build/install PASS đã được ghi tại checkpoint `20261224T005112Z-12089`; checkpoint UI này không chạy build lại.
+- Không thay đổi source trong checkpoint nghiệm thu này.
+
+### Trạng thái và giới hạn
+
+- Reorg/Gom + Undo UI: **PASS** theo xác nhận trực tiếp của Bosz.
+- Kiểm thử bảo vệ SHA-256 khi file bị sửa sau khi gom: **UNKNOWN**, chưa có bằng chứng runtime riêng.
+- Khả năng giữ Undo sau khi app/process kết thúc: **CHƯA HỖ TRỢ** theo thiết kế hiện tại vì log chỉ nằm trong RAM.
+- Duplicate scan/deletion và các nhánh Storage Analyzer khác không được nghiệm thu bởi kết quả UI này.
+
+### Bước tiếp theo — Transfer Center
+
+1. Khảo sát đầy đủ `TransferCenterPanel`, các call-site trong `FileBrowserUi.kt`, `FileTransferEngine.kt` và `TransferFailureReporter.kt`.
+2. Lập bản đồ vòng đời tác vụ: tạo, quét, chạy, progress, cancel, hoàn tất, lỗi và báo cáo.
+3. Xác định dữ liệu/API hiện có có thể tái sử dụng cho queue, history và retry; không dựng dữ liệu giả hoặc retry khi thiếu thông tin nguồn/đích an toàn.
+4. Đề xuất kiến trúc và phạm vi triển khai trước khi mutation source.
+5. Giữ nguyên semantics COPY/MOVE/DELETE, LOCAL/TERMUX/DEEP và SAF occurrence.
