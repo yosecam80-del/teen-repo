@@ -794,3 +794,25 @@ Ràng buộc:
 - Engine, SAF, DeepBridge, MediaGrid, dependency và semantics dữ liệu không thuộc phạm vi thay đổi.
 - Backup session: `~/None/backup/local-fm/20261224T153947Z-12630/`.
 - Runtime/UI acceptance sau build: chờ người vận hành kiểm tra trực tiếp.
+
+
+## Home Dashboard — Page 1 UI acceptance — 20261224T162118Z-24228
+
+- Cloud baseline: `main`.
+- Anchor.md blob SHA: `b9ad11f18b8107846da8b1aba86b8fc510c328c8`.
+- Progress.md blob SHA trước checkpoint: `3143f42a98579c8e87f62541624fb8e817985165`.
+- FileBrowserUi.kt blob SHA: `3d177312ec08431dd7adf647476e823b00ee903e`.
+- Bosz xác nhận nghiệm thu trực tiếp: **29/29 mục PASS**.
+- Bento 1 — Tổng quan: **6/6 PASS**.
+- Bento 2 — Bốn điểm điều hướng: **6/6 PASS**.
+- Lịch sử tác vụ: **5/5 PASS**.
+- Điều hướng Media: **6/6 PASS**.
+- Hoàn thiện giao diện và độ ổn định: **6/6 PASS**.
+- Home Dashboard Page 1 UI acceptance: **PASS theo xác nhận trực tiếp của người vận hành**.
+- Release build/install gần nhất: **PASS**, session `20261224T153947Z-12630`.
+- Runtime smoke gần nhất: **PASS**, PID `11001`, version `0.8.7-icon-media-studio`.
+- Hai cải tiến được ghi nhận, chưa triển khai:
+  1. Chuyển Lịch sử tác vụ khỏi nội dung Home vào menu ba chấm góc phải; người dùng chủ động mở khi cần.
+  2. Chuẩn hóa ngôn ngữ giao diện sang tiếng Việt thuần; giữ nguyên các định danh kỹ thuật cần thiết.
+- Hai cải tiến trên là backlog chờ duyệt thiết kế và phạm vi; chưa được coi là lỗi làm Page 1 mất PASS.
+- Không sửa source, Anchor, engine, dependency hoặc build script trong checkpoint nghiệm thu này.
