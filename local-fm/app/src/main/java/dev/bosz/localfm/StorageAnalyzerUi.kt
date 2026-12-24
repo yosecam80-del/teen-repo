@@ -97,7 +97,8 @@ fun StorageAnalyzerScreen(
     // Tab 3: Trung lap
     var dupGroups by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
     var dupScanned by remember { mutableStateOf(false) }
-    var dupStatus by remember { mutableStateOf("Chưa quét trùng lặp — bấm nút bên dưới để chạy 3 tầng chính xác 100%") }
+    var dupScanComplete by remember { mutableStateOf(false) }
+    var dupStatus by remember { mutableStateOf("Chưa quét trùng lặp — cần chỉ mục LOCAL hoàn chỉnh và mới") }
     var selectedDupPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmDupDelete by remember { mutableStateOf(false) }
 
@@ -172,28 +173,66 @@ fun StorageAnalyzerScreen(
     }
 
     fun runDuplicateScan() {
-        val entries = RamFileIndex.currentEntries()
-        if (entries.isEmpty()) {
-            onStatus("Chỉ mục RAM đang trống — bấm Đồng bộ 3 vùng trước")
+        if (RamFileIndex.isBuilding() || UnifiedIndexSync.isSyncing()) {
+            onStatus("Đang có lượt đồng bộ/quét khác chạy.")
             return
         }
+
+        val report = RamFileIndex.lastScanReport()
+        val indexAge = System.currentTimeMillis() - RamFileIndex.lastBuildTime()
+
+        if (report?.complete != true ||
+            indexAge < 0L ||
+            indexAge > 180_000L
+        ) {
+            dupScanned = false
+            dupScanComplete = false
+            selectedDupPaths = emptySet()
+            dupStatus =
+                "Chỉ mục LOCAL chưa đủ mới hoặc chưa xác nhận hoàn chỉnh. Đang đồng bộ lại..."
+            onStatus(dupStatus)
+            runFullSyncAndAnalyze()
+            return
+        }
+
+        val entries = RamFileIndex.currentEntries()
         busyMessage = "Đang săn trùng lặp 3 tầng..."
+        dupScanComplete = false
+        selectedDupPaths = emptySet()
+
         StorageAnalyzerEngine.scanDuplicatesAsync(
             entries = entries,
             minSizeBytes = 1024L,
-            onProgress = { m -> mainHandler.post { dupStatus = m; busyMessage = m } },
-            onDone = { groups, ms ->
+            onProgress = { message ->
                 mainHandler.post {
-                    dupGroups = groups
+                    dupStatus = message
+                    busyMessage = message
+                }
+            },
+            onDone = { result ->
+                mainHandler.post {
+                    dupGroups = result.groups
                     dupScanned = true
+                    dupScanComplete = result.complete
                     busyMessage = null
-                    // Không tự chọn mục xóa; người vận hành phải chọn rõ từng bản.
                     selectedDupPaths = emptySet()
-                    val waste = groups.sumOf { it.wastedBytes }
-                    dupStatus = if (groups.isEmpty()) {
-                        "Không phát hiện tệp trùng lặp nào (${ms}ms)"
-                    } else {
-                        "Tìm thấy ${groups.size} nhóm trùng • có thể giải phóng ${FileOps.formatSize(waste)} (${ms}ms)"
+
+                    val waste = result.groups.sumOf { it.wastedBytes }
+
+                    dupStatus = when {
+                        !result.complete ->
+                            "SCAN CHƯA HOÀN CHỈNH: ${result.failedFiles} tệp lỗi. " +
+                                "Không được phép xóa. " +
+                                (result.reason ?: "Hãy đồng bộ và quét lại.")
+
+                        result.groups.isEmpty() ->
+                            "Không phát hiện tệp trùng lặp trong phạm vi đã quét " +
+                                "(${result.elapsedMs}ms)"
+
+                        else ->
+                            "Tìm thấy ${result.groups.size} nhóm trùng • " +
+                                "có thể giải phóng ${FileOps.formatSize(waste)} " +
+                                "(${result.elapsedMs}ms)"
                     }
                 }
             }
@@ -531,6 +570,13 @@ fun StorageAnalyzerScreen(
                 val allJunkItems = remember(snap) { snap.junkGroups.flatMap { it.items } }
                 val selectedItems = remember(allJunkItems, selectedJunkIds) { allJunkItems.filter { it.id in selectedJunkIds } }
                 val selectedBytes = selectedItems.sumOf { it.size }
+                val canDeleteSelected = selectedItems.isNotEmpty() &&
+                    selectedItems.all { item ->
+                        when (item.region) {
+                            JunkTargetRegion.LOCAL -> snap.localComplete
+                            JunkTargetRegion.DEEP -> snap.deepIncluded
+                        }
+                    }
 
                 Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -552,7 +598,7 @@ fun StorageAnalyzerScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (selectedItems.isNotEmpty()) Color(0xFF7F1D1D) else AzTileBg)
                                 .border(0.8.dp, if (selectedItems.isNotEmpty()) AzDanger else AzBorder, RoundedCornerShape(8.dp))
-                                .clickable(enabled = selectedItems.isNotEmpty()) { confirmJunkDelete = true }
+                                .clickable(enabled = canDeleteSelected) { confirmJunkDelete = true }
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Text("Xóa rác", color = if (selectedItems.isNotEmpty()) Color.White else AzTextSub, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -683,7 +729,9 @@ fun StorageAnalyzerScreen(
                                     .border(0.8.dp, if (selectedDupPaths.isNotEmpty()) AzDanger else AzBorder, RoundedCornerShape(8.dp))
                                     .clickable(
                                         enabled = selectedDupPaths.isNotEmpty() &&
-                                            dupScanned && busyMessage == null
+                                            dupScanned &&
+                                            dupScanComplete &&
+                                            busyMessage == null
                                     ) { confirmDupDelete = true }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
@@ -725,7 +773,7 @@ fun StorageAnalyzerScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(7.dp))
                                             .background(if (checked) Color(0xFF2B171B) else AzTileBg)
-                                            .clickable {
+                                            .clickable(enabled = dupScanComplete) {
                                                 if (!checked && selectedCountInGrp >= grp.files.size - 1) {
                                                     onStatus("Đã khóa chống xóa trắng cả nhóm — luôn giữ lại ít nhất 1 bản!")
                                                 } else {
@@ -858,7 +906,19 @@ fun StorageAnalyzerScreen(
                                         .background(FmTheme.c.selectionBg)
                                         .border(0.8.dp, AzAccent, RoundedCornerShape(8.dp))
                                         .clickable {
-                                            reorgPlan = StorageAnalyzerEngine.buildReorgPlan(reorgDir, reorgMode)
+                                            val built = runCatching {
+                                                StorageAnalyzerEngine.buildReorgPlan(
+                                                    reorgDir,
+                                                    reorgMode
+                                                )
+                                            }
+                                            reorgPlan = built.getOrNull()
+                                            built.exceptionOrNull()?.let {
+                                                onStatus(
+                                                    "Không tạo được preview: " +
+                                                        (it.message ?: it.javaClass.simpleName)
+                                                )
+                                            }
                                         }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
@@ -970,68 +1030,163 @@ fun StorageAnalyzerScreen(
         val allItems = snapNow?.junkGroups?.flatMap { it.items } ?: emptyList()
         val chosen = allItems.filter { it.id in selectedJunkIds }
         val totalSz = chosen.sumOf { it.size }
+
         AlertDialog(
             onDismissRequest = { confirmJunkDelete = false },
             containerColor = AzCardDark,
-            title = { Text("Xác nhận dọn ${chosen.size} mục rác?", color = AzTextMain, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    "Xác nhận dọn ${chosen.size} mục rác?",
+                    color = AzTextMain,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Text(
-                    "Sẽ xóa vĩnh viễn ${chosen.size} mục (giải phóng khoảng ${FileOps.formatSize(totalSz)}). Sau khi xóa app tự đồng bộ lại chỉ mục 3 vùng.",
+                    "Sẽ xóa vĩnh viễn ${chosen.size} mục " +
+                        "(giải phóng khoảng ${FileOps.formatSize(totalSz)}). " +
+                        "Chỉ thực hiện khi vùng nguồn đã quét hoàn chỉnh.",
                     color = AzTextSub,
                     fontSize = 13.sp
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
+                    val latestSnap = snapshot
+                    val latestItems =
+                        latestSnap?.junkGroups?.flatMap { it.items } ?: emptyList()
+                    val latestChosen =
+                        latestItems.filter { it.id in selectedJunkIds }
+
+                    val safeNow =
+                        latestSnap != null &&
+                        latestChosen.isNotEmpty() &&
+                        latestChosen.size == selectedJunkIds.size &&
+                        latestChosen.all { item ->
+                            when (item.region) {
+                                JunkTargetRegion.LOCAL -> latestSnap.localComplete
+                                JunkTargetRegion.DEEP -> latestSnap.deepIncluded
+                            }
+                        }
+
                     confirmJunkDelete = false
-                    val localPaths = chosen.filter { it.region == JunkTargetRegion.LOCAL }.map { it.path }
-                    val deepPaths = chosen.filter { it.region == JunkTargetRegion.DEEP }.map { it.path }
-                    if (localPaths.isNotEmpty()) {
-                        onDeleteLocalPaths(localPaths) {
-                            if (deepPaths.isNotEmpty()) {
-                                onDeleteDeepPaths(deepPaths) { runFullSyncAndAnalyze() }
-                            } else {
+
+                    if (!safeNow) {
+                        onStatus(
+                            "Đã khóa thao tác: snapshot thay đổi hoặc vùng nguồn chưa quét hoàn chỉnh."
+                        )
+                    } else {
+                        val localPaths = latestChosen
+                            .filter { it.region == JunkTargetRegion.LOCAL }
+                            .map { it.path }
+
+                        val deepPaths = latestChosen
+                            .filter { it.region == JunkTargetRegion.DEEP }
+                            .map { it.path }
+
+                        if (localPaths.isNotEmpty()) {
+                            onDeleteLocalPaths(localPaths) {
+                                if (deepPaths.isNotEmpty()) {
+                                    onDeleteDeepPaths(deepPaths) {
+                                        runFullSyncAndAnalyze()
+                                    }
+                                } else {
+                                    runFullSyncAndAnalyze()
+                                }
+                            }
+                        } else if (deepPaths.isNotEmpty()) {
+                            onDeleteDeepPaths(deepPaths) {
                                 runFullSyncAndAnalyze()
                             }
                         }
-                    } else if (deepPaths.isNotEmpty()) {
-                        onDeleteDeepPaths(deepPaths) { runFullSyncAndAnalyze() }
                     }
                 }) {
                     Text("Xóa ngay", color = AzDanger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmJunkDelete = false }) { Text("Hủy", color = AzTextSub) }
+                TextButton(onClick = { confirmJunkDelete = false }) {
+                    Text("Hủy", color = AzTextSub)
+                }
             }
         )
     }
 
     // Hop thoai xac nhan xoa trung lap
     if (confirmDupDelete) {
-        val paths = selectedDupPaths.toList()
+        val paths = selectedDupPaths.toSet()
+        val groupsAtConfirm = dupGroups
+
         AlertDialog(
             onDismissRequest = { confirmDupDelete = false },
             containerColor = AzCardDark,
-            title = { Text("Xóa ${paths.size} bản trùng thừa?", color = AzTextMain, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    "Xóa ${paths.size} bản trùng thừa?",
+                    color = AzTextMain,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Text("Mỗi nhóm vẫn giữ lại ít nhất 1 bản gốc. Sau khi xóa sẽ tự đồng bộ chỉ mục 3 vùng.", color = AzTextSub, fontSize = 13.sp)
+                Text(
+                    "Ứng dụng sẽ xác minh lại metadata và SHA-256 của toàn bộ " +
+                        "nhóm liên quan. Nếu dữ liệu đã thay đổi hoặc không còn " +
+                        "bản giữ lại, thao tác sẽ bị từ chối.",
+                    color = AzTextSub,
+                    fontSize = 13.sp
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDupDelete = false
-                    onDeleteLocalPaths(paths) {
-                        selectedDupPaths = emptySet()
-                        dupGroups = emptyList()
-                        dupScanned = false
-                        runFullSyncAndAnalyze()
+
+                    if (!dupScanComplete || paths.isEmpty()) {
+                        onStatus("Kết quả scan không còn hợp lệ. Hãy quét lại.")
+                    } else {
+                        busyMessage = "Đang xác minh lại các nhóm trùng lặp..."
+
+                        StorageAnalyzerEngine.validateDuplicateDeletionAsync(
+                            groups = groupsAtConfirm,
+                            selectedPaths = paths
+                        ) { validation ->
+                            mainHandler.post {
+                                val safePaths = validation.getOrNull()
+
+                                if (safePaths == null) {
+                                    busyMessage = null
+                                    dupScanComplete = false
+                                    selectedDupPaths = emptySet()
+                                    dupStatus =
+                                        "Đã khóa xóa vì dữ liệu thay đổi: " +
+                                            (validation.exceptionOrNull()?.message
+                                                ?: "Không xác minh được nhóm")
+                                    onStatus(dupStatus)
+                                } else {
+                                    dupScanComplete = false
+
+                                    onDeleteLocalPaths(safePaths) {
+                                        selectedDupPaths = emptySet()
+                                        dupGroups = emptyList()
+                                        dupScanned = false
+                                        dupScanComplete = false
+                                        runFullSyncAndAnalyze()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }) {
-                    Text("Xóa bản thừa", color = AzDanger, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Xác minh và xóa",
+                        color = AzDanger,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDupDelete = false }) { Text("Hủy", color = AzTextSub) }
+                TextButton(onClick = { confirmDupDelete = false }) {
+                    Text("Hủy", color = AzTextSub)
+                }
             }
         )
     }
@@ -1039,26 +1194,52 @@ fun StorageAnalyzerScreen(
     // Hop thoai xac nhan gom thu muc
     if (confirmReorgRun && reorgPlan != null) {
         val planNow = reorgPlan!!
+
         AlertDialog(
             onDismissRequest = { confirmReorgRun = false },
             containerColor = AzCardDark,
-            title = { Text("Thực hiện gom ${planNow.moves.size} tệp?", color = AzTextMain, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    "Thực hiện gom ${planNow.moves.size} tệp?",
+                    color = AzTextMain,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Text("Sẽ dời ${planNow.moves.size} tệp trong ${planNow.rootDir.name} theo kiểu \"${planNow.mode.label}\". Có thể bấm Hoàn tác 1 chạm nếu đổi ý.", color = AzTextSub, fontSize = 13.sp)
+                Text(
+                    "Ứng dụng sẽ kiểm tra lại inventory, nguồn và đích trước " +
+                        "khi di chuyển. Nếu preview đã cũ, không tệp nào được " +
+                        "di chuyển và mày phải tạo preview mới.",
+                    color = AzTextSub,
+                    fontSize = 13.sp
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmReorgRun = false
-                    busyMessage = "Đang gom ${planNow.moves.size} tệp..."
+                    busyMessage = "Đang xác minh preview và gom tệp..."
+
                     StorageAnalyzerEngine.executeReorgPlanAsync(planNow) { res ->
                         mainHandler.post {
-                            reorgPlan = null
                             undoAvailable = res.undoAvailable
-                            onStatus(
-                                if (res.fail == 0) "Đã gom xong ${res.ok} tệp (có sẵn Hoàn tác)"
-                                else "Gom xong ${res.ok}, lỗi ${res.fail} (${res.firstErr})"
-                            )
-                            runFullSyncAndAnalyze()
+                            reorgPlan = null
+
+                            if (res.ok == 0 && res.fail > 0) {
+                                busyMessage = null
+                                onStatus(
+                                    "Không thực hiện thao tác: ${res.firstErr}. " +
+                                        "Hãy tạo preview mới."
+                                )
+                            } else {
+                                onStatus(
+                                    if (res.fail == 0) {
+                                        "Đã gom xong ${res.ok} tệp (có sẵn Hoàn tác)"
+                                    } else {
+                                        "Gom xong ${res.ok}, lỗi ${res.fail} (${res.firstErr})"
+                                    }
+                                )
+                                runFullSyncAndAnalyze()
+                            }
                         }
                     }
                 }) {
@@ -1066,7 +1247,9 @@ fun StorageAnalyzerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmReorgRun = false }) { Text("Hủy", color = AzTextSub) }
+                TextButton(onClick = { confirmReorgRun = false }) {
+                    Text("Hủy", color = AzTextSub)
+                }
             }
         )
     }
@@ -1076,20 +1259,48 @@ fun StorageAnalyzerScreen(
         AlertDialog(
             onDismissRequest = { confirmUndo = false },
             containerColor = AzCardDark,
-            title = { Text("Hoàn tác lượt gom gần nhất?", color = AzTextMain, fontWeight = FontWeight.Bold) },
-            text = { Text("Trả toàn bộ tệp về đúng đường dẫn trước khi gom và xóa thư mục mới tạo nếu rỗng.", color = AzTextSub, fontSize = 13.sp) },
+            title = {
+                Text(
+                    "Hoàn tác lượt gom gần nhất?",
+                    color = AzTextMain,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    "Ứng dụng kiểm tra từng tệp trước khi trả về vị trí cũ. " +
+                        "Tệp đã thay đổi hoặc bị xung đột sẽ được giữ lại trong " +
+                        "danh sách cần hoàn tác, không bị ghi đè.",
+                    color = AzTextSub,
+                    fontSize = 13.sp
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUndo = false
-                    busyMessage = "Đang hoàn tác lượt gom..."
+                    busyMessage = "Đang xác minh và hoàn tác..."
+
                     StorageAnalyzerEngine.undoLastReorgAsync { res ->
                         mainHandler.post {
                             undoAvailable = res.undoAvailable
-                            onStatus(
-                                if (res.fail == 0) "Đã hoàn tác trả về ${res.ok} tệp"
-                                else "Hoàn tác ${res.ok}, lỗi ${res.fail} (${res.firstErr})"
-                            )
-                            runFullSyncAndAnalyze()
+
+                            if (res.ok == 0 && res.fail > 0) {
+                                busyMessage = null
+                                onStatus(
+                                    "Chưa hoàn tác được mục nào; nhật ký vẫn được giữ. " +
+                                        "${res.firstErr}"
+                                )
+                            } else {
+                                onStatus(
+                                    if (res.fail == 0) {
+                                        "Đã hoàn tác ${res.ok} tệp"
+                                    } else {
+                                        "Hoàn tác ${res.ok}, còn ${res.fail} lỗi " +
+                                            "(${res.firstErr}). Nhật ký còn giữ mục chưa xử lý."
+                                    }
+                                )
+                                runFullSyncAndAnalyze()
+                            }
                         }
                     }
                 }) {
@@ -1097,8 +1308,11 @@ fun StorageAnalyzerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmUndo = false }) { Text("Hủy", color = AzTextSub) }
+                TextButton(onClick = { confirmUndo = false }) {
+                    Text("Hủy", color = AzTextSub)
+                }
             }
         )
     }
+
 }

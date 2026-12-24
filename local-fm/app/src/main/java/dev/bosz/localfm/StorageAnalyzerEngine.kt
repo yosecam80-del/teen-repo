@@ -881,6 +881,15 @@ data class DuplicateGroup(
     val wastedBytes: Long get() = fileSize * (files.size - 1).coerceAtLeast(0)
 }
 
+data class DuplicateScanResult(
+    val groups: List<DuplicateGroup>,
+    val complete: Boolean,
+    val candidateFiles: Int,
+    val failedFiles: Int,
+    val elapsedMs: Long,
+    val reason: String? = null
+)
+
 data class StorageSnapshot(
     val totalBytes: Long,
     val freeBytes: Long,
@@ -910,7 +919,8 @@ data class ReorgMoveEntry(
     val source: File,
     val targetDirName: String,
     val targetFile: File,
-    val size: Long
+    val size: Long,
+    val lastModified: Long
 )
 
 data class ReorgPlan(
@@ -918,16 +928,24 @@ data class ReorgPlan(
     val mode: ReorgMode,
     val moves: List<ReorgMoveEntry>,
     val skippedProtected: Int,
-    val folderSummary: List<Pair<String, Pair<Int, Long>>>
+    val folderSummary: List<Pair<String, Pair<Int, Long>>>,
+    val inventoryFingerprint: String
 ) {
     val totalBytes: Long get() = moves.sumOf { it.size }
 }
+
+data class ReorgUndoEntry(
+    val originalSource: File,
+    val movedDestination: File,
+    val size: Long,
+    val lastModified: Long
+)
 
 data class ReorgUndoLog(
     val rootDir: File,
     val mode: ReorgMode,
     val timestampMs: Long,
-    val movedPairs: List<Pair<File, File>>, // (originalSrc, movedDst)
+    val movedEntries: List<ReorgUndoEntry>,
     val createdDirs: List<File>
 )
 
@@ -1333,100 +1351,263 @@ object StorageAnalyzerEngine {
      * San trung lap 3 tang chinh xac 100% tung bit:
      * Tang 1: Cung dung luong -> Tang 2: Van tay 3 diem (64KB dau/giua/cuoi) 8 luong -> Tang 3: SHA-256 toan tep.
      */
+    private fun matchesDuplicateIndexEntry(entry: RamIndexEntry): Boolean {
+        val file = File(entry.path)
+        return file.isFile &&
+            file.canRead() &&
+            file.length() == entry.size &&
+            file.lastModified() == entry.lastModified
+    }
+
     fun scanDuplicatesAsync(
         entries: List<RamIndexEntry>,
         minSizeBytes: Long = 1024L,
         onProgress: (String) -> Unit,
-        onDone: (List<DuplicateGroup>, Long) -> Unit
+        onDone: (DuplicateScanResult) -> Unit
     ) {
         Thread({
             val t0 = System.currentTimeMillis()
+            val failedFiles = AtomicInteger(0)
+            val firstFailure = AtomicReference<String?>(null)
+            var groups: List<DuplicateGroup> = emptyList()
+            var candidateCount = 0
+
+            fun markFailure(entry: RamIndexEntry, reason: String) {
+                failedFiles.incrementAndGet()
+                firstFailure.compareAndSet(
+                    null,
+                    "${entry.path}: $reason"
+                )
+            }
+
+            fun result(complete: Boolean): DuplicateScanResult {
+                return DuplicateScanResult(
+                    groups = groups,
+                    complete = complete,
+                    candidateFiles = candidateCount,
+                    failedFiles = failedFiles.get(),
+                    elapsedMs = System.currentTimeMillis() - t0,
+                    reason = firstFailure.get()
+                )
+            }
+
             try {
                 onProgress("Tầng 1/3: Gom tệp cùng kích thước...")
                 val bySize = HashMap<Long, ArrayList<RamIndexEntry>>()
-                for (e in entries) {
-                    if (e.isDir || e.size < minSizeBytes) continue
-                    if (isProtectedPath(e.path)) continue
-                    bySize.getOrPut(e.size) { ArrayList(2) }.add(e)
+
+                for (entry in entries) {
+                    if (entry.isDir || entry.size < minSizeBytes) continue
+                    if (isProtectedPath(entry.path)) continue
+                    bySize.getOrPut(entry.size) { ArrayList(2) }.add(entry)
                 }
+
                 val sizeCandidates = ArrayList<RamIndexEntry>()
-                for ((_, grp) in bySize) {
-                    if (grp.size >= 2) sizeCandidates.addAll(grp)
+                for (group in bySize.values) {
+                    if (group.size >= 2) sizeCandidates.addAll(group)
                 }
+
+                candidateCount = sizeCandidates.size
+
                 if (sizeCandidates.isEmpty()) {
-                    onDone(emptyList(), System.currentTimeMillis() - t0)
+                    onDone(result(true))
                     return@Thread
                 }
 
-                onProgress("Tầng 2/3: Quét vân tay nhanh 3 điểm (${sizeCandidates.size} ứng viên)...")
-                val quickBuckets = ConcurrentHashMap<String, ArrayList<RamIndexEntry>>()
-                val qDone = AtomicInteger(0)
+                onProgress(
+                    "Tầng 2/3: Quét vân tay nhanh " +
+                        "(${sizeCandidates.size} ứng viên)..."
+                )
+
+                val quickBuckets =
+                    ConcurrentHashMap<String, ArrayList<RamIndexEntry>>()
                 val qLatch = CountDownLatch(sizeCandidates.size)
-                for (e in sizeCandidates) {
+
+                for (entry in sizeCandidates) {
                     hashPool.execute {
                         try {
-                            val sig = computeQuickFingerprint(File(e.path), e.size)
-                            if (sig != null) {
-                                val key = "${e.size}:$sig"
-                                val list = quickBuckets.computeIfAbsent(key) { ArrayList(2) }
-                                synchronized(list) { list.add(e) }
+                            if (!matchesDuplicateIndexEntry(entry)) {
+                                markFailure(entry, "Tệp thay đổi hoặc không đọc được")
+                            } else {
+                                val signature =
+                                    computeQuickFingerprint(
+                                        File(entry.path),
+                                        entry.size
+                                    )
+
+                                if (signature == null) {
+                                    markFailure(entry, "Không tạo được fingerprint")
+                                } else if (!matchesDuplicateIndexEntry(entry)) {
+                                    markFailure(entry, "Metadata thay đổi trong lúc hash")
+                                } else {
+                                    val key = "${entry.size}:$signature"
+                                    val bucket = quickBuckets.computeIfAbsent(key) {
+                                        ArrayList(2)
+                                    }
+                                    synchronized(bucket) {
+                                        bucket.add(entry)
+                                    }
+                                }
                             }
+                        } catch (t: Throwable) {
+                            markFailure(
+                                entry,
+                                t.message ?: t.javaClass.simpleName
+                            )
                         } finally {
-                            qDone.incrementAndGet()
                             qLatch.countDown()
                         }
                     }
                 }
+
                 qLatch.await()
 
                 val fullCandidates = ArrayList<RamIndexEntry>()
-                for ((_, grp) in quickBuckets) {
-                    if (grp.size >= 2) fullCandidates.addAll(grp)
+                for (bucket in quickBuckets.values) {
+                    if (bucket.size >= 2) fullCandidates.addAll(bucket)
                 }
+
                 if (fullCandidates.isEmpty()) {
-                    onDone(emptyList(), System.currentTimeMillis() - t0)
+                    onDone(result(failedFiles.get() == 0))
                     return@Thread
                 }
 
-                onProgress("Tầng 3/3: Kiểm chứng SHA-256 toàn tệp (${fullCandidates.size} tệp)...")
-                val shaBuckets = ConcurrentHashMap<String, ArrayList<RamIndexEntry>>()
-                val fLatch = CountDownLatch(fullCandidates.size)
-                for (e in fullCandidates) {
+                onProgress(
+                    "Tầng 3/3: Kiểm chứng SHA-256 toàn tệp " +
+                        "(${fullCandidates.size} tệp)..."
+                )
+
+                val shaBuckets =
+                    ConcurrentHashMap<String, ArrayList<RamIndexEntry>>()
+                val fullLatch = CountDownLatch(fullCandidates.size)
+
+                for (entry in fullCandidates) {
                     hashPool.execute {
                         try {
-                            val sha = computeFullSha256(File(e.path))
-                            if (sha != null) {
-                                val list = shaBuckets.computeIfAbsent(sha) { ArrayList(2) }
-                                synchronized(list) { list.add(e) }
+                            if (!matchesDuplicateIndexEntry(entry)) {
+                                markFailure(entry, "Tệp thay đổi trước SHA-256")
+                            } else {
+                                val sha = computeFullSha256(File(entry.path))
+
+                                if (sha == null) {
+                                    markFailure(entry, "Không tạo được SHA-256")
+                                } else if (!matchesDuplicateIndexEntry(entry)) {
+                                    markFailure(entry, "Tệp thay đổi trong lúc SHA-256")
+                                } else {
+                                    val bucket = shaBuckets.computeIfAbsent(sha) {
+                                        ArrayList(2)
+                                    }
+                                    synchronized(bucket) {
+                                        bucket.add(entry)
+                                    }
+                                }
                             }
+                        } catch (t: Throwable) {
+                            markFailure(
+                                entry,
+                                t.message ?: t.javaClass.simpleName
+                            )
                         } finally {
-                            fLatch.countDown()
+                            fullLatch.countDown()
                         }
                     }
                 }
-                fLatch.await()
 
-                val groups = ArrayList<DuplicateGroup>()
-                for ((sha, grp) in shaBuckets) {
-                    if (grp.size >= 2) {
-                        val sorted = grp.sortedBy { it.path }
-                        val keepIdx = pickBestOriginalIndex(sorted)
-                        groups.add(
+                fullLatch.await()
+
+                val found = ArrayList<DuplicateGroup>()
+                for ((sha, bucket) in shaBuckets) {
+                    if (bucket.size >= 2) {
+                        val sorted = bucket.sortedBy { it.path }
+                        found.add(
                             DuplicateGroup(
                                 sha256 = sha,
                                 fileSize = sorted.first().size,
                                 files = sorted,
-                                recommendedKeepIndex = keepIdx
+                                recommendedKeepIndex =
+                                    pickBestOriginalIndex(sorted)
                             )
                         )
                     }
                 }
-                groups.sortByDescending { it.wastedBytes }
-                onDone(groups, System.currentTimeMillis() - t0)
-            } catch (_: Throwable) {
-                onDone(emptyList(), System.currentTimeMillis() - t0)
+
+                found.sortByDescending { it.wastedBytes }
+                groups = found
+
+                onDone(result(failedFiles.get() == 0))
+            } catch (t: Throwable) {
+                if (failedFiles.get() == 0) {
+                    failedFiles.incrementAndGet()
+                }
+                firstFailure.compareAndSet(
+                    null,
+                    t.message ?: t.javaClass.simpleName
+                )
+                onDone(result(false))
             }
         }, "lfm-dup-master").start()
+    }
+
+    fun validateDuplicateDeletionAsync(
+        groups: List<DuplicateGroup>,
+        selectedPaths: Set<String>,
+        onDone: (Result<List<String>>) -> Unit
+    ) {
+        Thread({
+            val validation: Result<List<String>> = runCatching {
+                val selected = selectedPaths.toSet()
+                if (selected.isEmpty()) {
+                    throw IllegalStateException("Chưa chọn tệp cần xóa")
+                }
+
+                val covered = HashSet<String>()
+                val affected = groups.filter { group ->
+                    group.files.any { it.path in selected }
+                }
+
+                for (group in affected) {
+                    val selectedInGroup =
+                        group.files.count { it.path in selected }
+
+                    if (selectedInGroup >= group.files.size) {
+                        throw IllegalStateException(
+                            "Nhóm ${group.sha256.take(12)} không còn bản giữ lại"
+                        )
+                    }
+
+                    for (entry in group.files) {
+                        if (entry.path in selected) covered.add(entry.path)
+
+                        if (isProtectedPath(entry.path) ||
+                            entry.size != group.fileSize ||
+                            !matchesDuplicateIndexEntry(entry)
+                        ) {
+                            throw IllegalStateException(
+                                "Tệp đã thay đổi hoặc không còn hợp lệ: ${entry.path}"
+                            )
+                        }
+
+                        val currentSha = computeFullSha256(File(entry.path))
+                        if (currentSha != group.sha256 ||
+                            !matchesDuplicateIndexEntry(entry)
+                        ) {
+                            throw IllegalStateException(
+                                "SHA-256/metadata không còn khớp: ${entry.path}"
+                            )
+                        }
+                    }
+                }
+
+                if (covered != selected) {
+                    throw IllegalStateException(
+                        "Danh sách xóa không còn thuộc kết quả scan hiện tại"
+                    )
+                }
+
+                selected.toList()
+            }
+
+            onDone(validation)
+        }, "lfm-dup-delete-check").start()
     }
 
     private fun computeQuickFingerprint(file: File, size: Long): String? = runCatching {
@@ -1498,30 +1679,89 @@ object StorageAnalyzerEngine {
     // SMART REORG (DRY-RUN PREVIEW + EXECUTE + 1-TAP UNDO)
     // -----------------------------------------------------------------
 
+    private fun reorgInventoryFingerprint(dir: File): String {
+        val children = dir.listFiles()
+            ?: throw IllegalStateException("Không đọc được inventory thư mục")
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (child in children.sortedBy {
+            it.name.lowercase(Locale.ROOT)
+        }) {
+            val kind = when {
+                child.isFile -> "F"
+                child.isDirectory -> "D"
+                else -> "O"
+            }
+            val canonical = runCatching {
+                child.canonicalPath
+            }.getOrDefault(child.absolutePath)
+
+            val row = "$canonical\u0000${child.name}\u0000$kind" +
+                "\u0000${child.length()}\u0000${child.lastModified()}\n"
+
+            digest.update(row.toByteArray(Charsets.UTF_8))
+        }
+
+        return digest.digest().joinToString("") {
+            "%02x".format(it)
+        }
+    }
+
     fun buildReorgPlan(targetDir: File, mode: ReorgMode): ReorgPlan {
-        val children = targetDir.listFiles()?.filter { it.isFile } ?: emptyList()
+        val root = targetDir.canonicalFile
+        if (!root.isDirectory) {
+            throw IllegalStateException(
+                "Thư mục preview không tồn tại hoặc không đọc được: $root"
+            )
+        }
+
+        val inventory = reorgInventoryFingerprint(root)
+        val children = root.listFiles()
+            ?: throw IllegalStateException("Không đọc được thư mục nguồn")
+
         val moves = ArrayList<ReorgMoveEntry>()
         val reservedTargets = HashSet<String>()
         val summaryMap = LinkedHashMap<String, Pair<Int, Long>>()
         var skipped = 0
         val ymFmt = SimpleDateFormat("yyyy-MM", Locale.ROOT)
 
-        for (f in children.sortedBy { it.name.lowercase(Locale.ROOT) }) {
-            if (f.name.startsWith(".") || isProtectedPath(f.path)) {
+        for (file in children.filter { it.isFile }.sortedBy {
+            it.name.lowercase(Locale.ROOT)
+        }) {
+            if (file.name.startsWith(".") || isProtectedPath(file.path)) {
                 skipped++
                 continue
             }
+
             val bucket = when (mode) {
-                ReorgMode.BY_TYPE -> reorgBucketForFile(f)
-                ReorgMode.BY_MONTH -> ymFmt.format(Date(f.lastModified().coerceAtLeast(0L)))
+                ReorgMode.BY_TYPE -> reorgBucketForFile(file)
+                ReorgMode.BY_MONTH ->
+                    ymFmt.format(Date(file.lastModified().coerceAtLeast(0L)))
             }
-            val destFolder = File(targetDir, bucket)
-            val destFile = pickUniqueDestFile(destFolder, f.name, reservedTargets)
+
+            val destFolder = File(root, bucket)
+            val destFile = pickUniqueDestFile(
+                destFolder,
+                file.name,
+                reservedTargets
+            )
+
             reservedTargets.add(destFile.path)
-            val sz = f.length()
-            moves.add(ReorgMoveEntry(source = f, targetDirName = bucket, targetFile = destFile, size = sz))
-            val cur = summaryMap[bucket] ?: (0 to 0L)
-            summaryMap[bucket] = (cur.first + 1) to (cur.second + sz)
+
+            val size = file.length()
+            moves.add(
+                ReorgMoveEntry(
+                    source = file,
+                    targetDirName = bucket,
+                    targetFile = destFile,
+                    size = size,
+                    lastModified = file.lastModified()
+                )
+            )
+
+            val current = summaryMap[bucket] ?: (0 to 0L)
+            summaryMap[bucket] =
+                (current.first + 1) to (current.second + size)
         }
 
         val summary = summaryMap.entries
@@ -1529,12 +1769,67 @@ object StorageAnalyzerEngine {
             .map { it.key to it.value }
 
         return ReorgPlan(
-            rootDir = targetDir,
+            rootDir = root,
             mode = mode,
             moves = moves,
             skippedProtected = skipped,
-            folderSummary = summary
+            folderSummary = summary,
+            inventoryFingerprint = inventory
         )
+    }
+
+    private fun reorgPlanStaleReason(plan: ReorgPlan): String? {
+        val root = try {
+            plan.rootDir.canonicalFile
+        } catch (t: Throwable) {
+            return "Preview không hợp lệ: không xác định được thư mục nguồn"
+        }
+
+        if (!root.isDirectory) {
+            return "Preview đã cũ: thư mục nguồn không còn truy cập được"
+        }
+
+        val currentInventory = try {
+            reorgInventoryFingerprint(root)
+        } catch (t: Throwable) {
+            return "Preview đã cũ: không đọc được inventory hiện tại"
+        }
+
+        if (currentInventory != plan.inventoryFingerprint) {
+            return "Preview đã cũ: nội dung thư mục nguồn đã thay đổi"
+        }
+
+        for (move in plan.moves) {
+            val source = try {
+                move.source.canonicalFile
+            } catch (t: Throwable) {
+                return "Preview đã cũ: không xác minh được tệp nguồn"
+            }
+
+            if (source.parentFile != root ||
+                !move.source.isFile ||
+                move.source.length() != move.size ||
+                move.source.lastModified() != move.lastModified
+            ) {
+                return "Preview đã cũ: nguồn thay đổi ${move.source.name}"
+            }
+
+            val expectedParent = File(
+                root,
+                move.targetDirName
+            ).canonicalFile
+
+            val actualParent = move.targetFile.parentFile?.canonicalFile
+                ?: return "Preview không hợp lệ: thiếu thư mục đích"
+
+            if (actualParent != expectedParent ||
+                move.targetFile.exists()
+            ) {
+                return "Preview đã cũ: đích thay đổi ${move.targetFile.name}"
+            }
+        }
+
+        return null
     }
 
     private fun reorgBucketForFile(file: File): String {
@@ -1574,102 +1869,289 @@ object StorageAnalyzerEngine {
             var ok = 0
             var fail = 0
             var firstErr = ""
-            val movedPairs = ArrayList<Pair<File, File>>(plan.moves.size)
+            val movedEntries = ArrayList<ReorgUndoEntry>(plan.moves.size)
             val createdDirs = ArrayList<File>()
-            val seenDirs = HashSet<String>()
 
-            for (m in plan.moves) {
+            val staleReason = reorgPlanStaleReason(plan)
+            if (staleReason != null) {
+                onDone(
+                    ReorgExecResult(
+                        ok = 0,
+                        fail = 1,
+                        firstErr = staleReason,
+                        undoAvailable = lastUndoRef.get() != null
+                    )
+                )
+                return@Thread
+            }
+
+            for (move in plan.moves) {
                 try {
-                    val parent = m.targetFile.parentFile ?: continue
+                    if (!move.source.isFile ||
+                        move.source.length() != move.size ||
+                        move.source.lastModified() != move.lastModified
+                    ) {
+                        throw IllegalStateException(
+                            "Nguồn thay đổi trước khi di chuyển: ${move.source.name}"
+                        )
+                    }
+
+                    if (move.targetFile.exists()) {
+                        throw IllegalStateException(
+                            "Đích đã tồn tại: ${move.targetFile.name}"
+                        )
+                    }
+
+                    val parent = move.targetFile.parentFile
+                        ?: throw IllegalStateException("Thiếu thư mục đích")
+
+                    if (parent.exists() && !parent.isDirectory) {
+                        throw IllegalStateException(
+                            "Đường dẫn đích không phải thư mục: $parent"
+                        )
+                    }
+
                     if (!parent.exists()) {
-                        if (parent.mkdirs() && seenDirs.add(parent.path)) {
-                            createdDirs.add(parent)
+                        if (!parent.mkdirs()) {
+                            throw IllegalStateException(
+                                "Không tạo được thư mục: $parent"
+                            )
                         }
+                        createdDirs.add(parent)
                     }
-                    if (m.targetFile.exists()) {
-                        throw IllegalStateException("Đích đã tồn tại: ${m.targetFile.name}")
+
+                    if (!move.source.renameTo(move.targetFile)) {
+                        copyAndDeleteSafe(move.source, move.targetFile)
                     }
-                    val renamed = m.source.renameTo(m.targetFile)
-                    if (!renamed) {
-                        copyAndDeleteSafe(m.source, m.targetFile)
+
+                    if (move.targetFile.exists() && !move.source.exists()) {
+                        movedEntries.add(
+                            ReorgUndoEntry(
+                                originalSource = move.source,
+                                movedDestination = move.targetFile,
+                                size = move.size,
+                                lastModified = move.targetFile.lastModified()
+                            )
+                        )
                     }
-                    movedPairs.add(m.source to m.targetFile)
+
+                    if (!move.targetFile.isFile ||
+                        move.targetFile.length() != move.size ||
+                        move.source.exists()
+                    ) {
+                        throw IllegalStateException(
+                            "Không xác nhận được kết quả di chuyển: ${move.source.name}"
+                        )
+                    }
+
                     ok++
                 } catch (t: Throwable) {
                     fail++
-                    if (firstErr.isEmpty()) firstErr = t.message ?: "Lỗi dời tệp"
+                    if (firstErr.isEmpty()) {
+                        firstErr = t.message ?: "Lỗi dời tệp"
+                    }
+                    break
                 }
             }
 
-            if (movedPairs.isNotEmpty()) {
+            if (movedEntries.isNotEmpty()) {
                 lastUndoRef.set(
                     ReorgUndoLog(
                         rootDir = plan.rootDir,
                         mode = plan.mode,
                         timestampMs = System.currentTimeMillis(),
-                        movedPairs = movedPairs,
-                        createdDirs = createdDirs
+                        movedEntries = movedEntries.toList(),
+                        createdDirs = createdDirs.toList()
                     )
                 )
             }
-            onDone(ReorgExecResult(ok = ok, fail = fail, firstErr = firstErr, undoAvailable = movedPairs.isNotEmpty()))
+
+            onDone(
+                ReorgExecResult(
+                    ok = ok,
+                    fail = fail,
+                    firstErr = firstErr,
+                    undoAvailable = movedEntries.isNotEmpty()
+                )
+            )
         }, "lfm-reorg-exec").start()
     }
 
     fun undoLastReorgAsync(onDone: (ReorgExecResult) -> Unit) {
         val log = lastUndoRef.get()
         if (log == null) {
-            onDone(ReorgExecResult(0, 0, "Không có lượt gom nào để hoàn tác", false))
+            onDone(
+                ReorgExecResult(
+                    0, 0, "Không có lượt gom nào để hoàn tác", false
+                )
+            )
             return
         }
+
         Thread({
             var ok = 0
             var fail = 0
             var firstErr = ""
-            for ((origSrc, movedDst) in log.movedPairs.asReversed()) {
+            val remaining = ArrayList<ReorgUndoEntry>()
+
+            for (entry in log.movedEntries.asReversed()) {
                 try {
-                    if (!movedDst.exists()) continue
-                    if (origSrc.exists()) {
-                        throw IllegalStateException("Vị trí cũ đã có tệp: ${origSrc.name}")
+                    val original = entry.originalSource
+                    val moved = entry.movedDestination
+
+                    if (!moved.exists()) {
+                        if (original.isFile &&
+                            original.length() == entry.size &&
+                            original.lastModified() == entry.lastModified
+                        ) {
+                            ok++
+                            continue
+                        }
+
+                        throw IllegalStateException(
+                            "Không tìm thấy bản đã di chuyển hoặc bản gốc hợp lệ: ${original.name}"
+                        )
                     }
-                    origSrc.parentFile?.mkdirs()
-                    if (!movedDst.renameTo(origSrc)) {
-                        copyAndDeleteSafe(movedDst, origSrc)
+
+                    if (original.exists()) {
+                        throw IllegalStateException(
+                            "Vị trí cũ đã có dữ liệu: ${original.name}"
+                        )
                     }
+
+                    if (!moved.isFile ||
+                        moved.length() != entry.size ||
+                        moved.lastModified() != entry.lastModified
+                    ) {
+                        throw IllegalStateException(
+                            "Tệp đã thay đổi sau khi gom: ${moved.name}"
+                        )
+                    }
+
+                    val parent = original.parentFile
+                        ?: throw IllegalStateException("Thiếu thư mục gốc")
+
+                    if (!parent.exists() && !parent.mkdirs()) {
+                        throw IllegalStateException(
+                            "Không tạo được thư mục gốc: $parent"
+                        )
+                    }
+
+                    if (!moved.renameTo(original)) {
+                        copyAndDeleteSafe(moved, original)
+                    }
+
+                    if (!original.isFile ||
+                        original.length() != entry.size ||
+                        original.lastModified() != entry.lastModified
+                    ) {
+                        throw IllegalStateException(
+                            "Không xác nhận được tệp sau hoàn tác: ${original.name}"
+                        )
+                    }
+
                     ok++
                 } catch (t: Throwable) {
                     fail++
-                    if (firstErr.isEmpty()) firstErr = t.message ?: "Lỗi hoàn tác"
+                    remaining.add(entry)
+                    if (firstErr.isEmpty()) {
+                        firstErr = t.message ?: "Lỗi hoàn tác"
+                    }
                 }
             }
-            for (d in log.createdDirs) {
+
+            remaining.reverse()
+
+            for (dir in log.createdDirs) {
                 runCatching {
-                    if (d.isDirectory && (d.listFiles()?.isEmpty() == true)) d.delete()
+                    if (dir.isDirectory &&
+                        dir.listFiles()?.isEmpty() == true
+                    ) {
+                        dir.delete()
+                    }
                 }
             }
-            if (fail == 0) lastUndoRef.set(null)
-            onDone(ReorgExecResult(ok = ok, fail = fail, firstErr = firstErr, undoAvailable = lastUndoRef.get() != null))
+
+            val updatedLog = if (remaining.isEmpty()) {
+                null
+            } else {
+                log.copy(movedEntries = remaining.toList())
+            }
+
+            lastUndoRef.set(updatedLog)
+
+            onDone(
+                ReorgExecResult(
+                    ok = ok,
+                    fail = fail,
+                    firstErr = firstErr,
+                    undoAvailable = updatedLog != null
+                )
+            )
         }, "lfm-reorg-undo").start()
     }
 
     private fun copyAndDeleteSafe(src: File, dst: File) {
+        if (!src.isFile) {
+            throw IllegalStateException("Nguồn không còn là tệp: $src")
+        }
+        if (dst.exists()) {
+            throw IllegalStateException("Từ chối ghi đè đích: $dst")
+        }
+
+        val parent = dst.parentFile
+            ?: throw IllegalStateException("Đích không có thư mục cha")
+
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IllegalStateException("Không tạo được thư mục đích: $parent")
+        }
+
+        if (!dst.createNewFile()) {
+            throw IllegalStateException("Không tạo được tệp đích: $dst")
+        }
+
+        val expectedSize = src.length()
+        val expectedMtime = src.lastModified()
         val buf = ByteArray(256 * 1024)
-        FileInputStream(src).use { ins ->
-            FileOutputStream(dst).use { outs ->
-                var n = ins.read(buf)
-                while (n > 0) {
-                    outs.write(buf, 0, n)
-                    n = ins.read(buf)
+
+        try {
+            FileInputStream(src).use { input ->
+                FileOutputStream(dst, false).use { output ->
+                    var n = input.read(buf)
+                    while (n > 0) {
+                        output.write(buf, 0, n)
+                        n = input.read(buf)
+                    }
+                    output.fd.sync()
                 }
-                outs.fd.sync()
             }
-        }
-        if (dst.length() != src.length()) {
-            dst.delete()
-            throw IllegalStateException("Sai kích thước sau khi chép")
-        }
-        if (!src.delete()) {
-            throw IllegalStateException("Đã chép nhưng không xóa được bản gốc")
+
+            if (dst.length() != expectedSize ||
+                src.length() != expectedSize ||
+                src.lastModified() != expectedMtime
+            ) {
+                throw IllegalStateException(
+                    "Nguồn thay đổi hoặc sai kích thước sau khi chép"
+                )
+            }
+
+            if (!dst.setLastModified(expectedMtime) ||
+                dst.lastModified() != expectedMtime
+            ) {
+                throw IllegalStateException(
+                    "Không bảo toàn được thời gian sửa đổi"
+                )
+            }
+
+            if (!src.delete()) {
+                throw IllegalStateException(
+                    "Đã chép nhưng không xóa được bản gốc"
+                )
+            }
+        } catch (t: Throwable) {
+            runCatching { dst.delete() }
+            throw t
         }
     }
+
 }
