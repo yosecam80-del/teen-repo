@@ -521,3 +521,12 @@ Transfer Center Stage A bổ sung định danh và lịch sử tác vụ trên n
 - Tác vụ còn RUNNING/CANCELLING khi ứng dụng khởi động lại được đánh dấu gián đoạn. Không tự phát lại thao tác.
 - Stage A giữ nguyên mô hình một tác vụ đang chạy của UI và toàn bộ semantics COPY/MOVE/DELETE của LOCAL, TERMUX, DEEP.
 - Stage A chưa có scheduler/queue thực, chưa có retry. Retry chỉ được thiết kế khi engine cung cấp kết quả từng mục và đủ dữ liệu để xác minh nguồn/đích an toàn.
+
+### Persistence failure behavior
+
+- `TransferHistoryStore.persist()` trả về Boolean; exception hoặc `SharedPreferences.commit() == false` đều là lỗi persistence.
+- `load()`, `start()`, `markCancelling()` và `complete()` trả về `TransferHistoryResult`, gồm records và thông tin lỗi nếu có.
+- Với thao tác start/cancel/complete, UI chỉ thay danh sách lịch sử khi persistence thành công. Khi thất bại, UI giữ danh sách đã được chấp nhận trước đó và hiển thị cảnh báo.
+- Khi khởi động, nếu việc ghi trạng thái phục hồi thất bại, UI vẫn có thể hiển thị dữ liệu đọc được kèm cảnh báo; trạng thái phục hồi đó chưa được xác nhận lưu bền vững.
+- Cơ chế này không thay đổi semantics COPY/MOVE/DELETE, engine chuyển dữ liệu hoặc mô hình một tác vụ đang chạy.
+

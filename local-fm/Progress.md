@@ -756,3 +756,24 @@ Ràng buộc:
 - Runtime persistence failure injection: **UNKNOWN**, chưa mô phỏng SharedPreferences commit=false hoặc exception trên thiết bị.
 - UI/history acceptance: **UNKNOWN**, chờ Bosz kiểm tra trực tiếp.
 - Không thay đổi FileTransferEngine, TransferFailureReporter, semantics COPY/MOVE/DELETE, queue hoặc retry.
+
+
+## Transfer Center — UI/history acceptance — 2026-12-24
+
+- Cloud baseline: `main @ 8c7ac437316e85d919e073c31aaeb49cac4c5197`.
+- Bosz xác nhận trực tiếp: UI test Transfer Center đạt.
+- UI/history acceptance: **PASS theo xác nhận của người vận hành** trong phạm vi kiểm tra trực tiếp; không suy rộng sang mọi tình huống biên.
+- `TransferHistoryStore.kt`: kiểm tra kết quả `SharedPreferences.commit()`; exception và commit=false đều là persistence failure.
+- `FileBrowserUi.kt`: thao tác start/cancel/complete chỉ cập nhật danh sách lịch sử khi persistence thành công; nếu thất bại giữ danh sách trước đó và hiển thị cảnh báo.
+- Startup recovery: nếu trạng thái phục hồi không lưu được, dữ liệu đọc được vẫn có thể hiển thị kèm cảnh báo; chưa được coi là đã lưu bền vững.
+- `TransferHistoryStore.kt` Cloud blob: `9eb63b2dd8788f9b647d8972e214005a80da4871`.
+- `FileBrowserUi.kt` Cloud blob: `29615ec7affb7cf452bc651fbab00defcefe0c7c`.
+- `TransferHistoryStore.kt` SHA-256 theo checkpoint source: `4a0e4878cfb9697b58c4c1530f60a318a87076f20d94cd15014f56a60b7d5309`.
+- `FileBrowserUi.kt` SHA-256 theo checkpoint source: `c2e8d014c9d0a3dbbabc7d6b1e7acd91e16e5ff3d10d78099d30ba1011fb36e1`.
+- Release build/install gần nhất: **PASS**; APK SHA-256 `3012a32acc69c89072f572e9d699e8238157e74f1aefddd9d0d4b86b4646c02e`.
+- `artifacts/build.sh` Cloud blob: `381070c7f407b321140d9e5dc6adb5f6e534c132`.
+- `artifacts/build.sh` SHA-256 đã ghi nhận: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Build script không thay đổi; checkpoint UI này không chạy build lại.
+- Runtime injection cho `SharedPreferences.commit() == false` hoặc exception: **UNKNOWN**, chưa có bằng chứng kiểm thử riêng.
+- Queue thực và Retry: **CHƯA TRIỂN KHAI**.
+- Không thay đổi `FileTransferEngine`, `TransferFailureReporter`, semantics COPY/MOVE/DELETE hoặc dependency.
