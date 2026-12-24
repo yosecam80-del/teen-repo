@@ -24,6 +24,11 @@ data class StorageInfo(
     val ratio: Float
 )
 
+sealed class StorageReadState {
+    data class Ready(val info: StorageInfo) : StorageReadState()
+    data class Unavailable(val reason: String) : StorageReadState()
+}
+
 enum class MediaZone(val label: String) {
     LOCAL("Máy"),
     TERMUX("Termux"),

@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
     private val hasStoragePerm = mutableStateOf(false)
     private val termuxRunPermission = mutableStateOf(false)
     private val termuxProbeStatus = mutableStateOf("UNKNOWN")
-    private val storageInfo = mutableStateOf(StorageInfo(0L, 1L, 0L, 0f))
+    private val storageInfo = mutableStateOf<StorageReadState>(StorageReadState.Unavailable("Chưa đo dung lượng"))
     private val isInPipMode = mutableStateOf(false)
     private val termuxTreeUri = mutableStateOf<Uri?>(null)
     private val externalOpen = mutableStateOf<ExternalOpenRequest?>(null)
@@ -358,14 +358,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshState() {
-        hasStoragePerm.value = checkStoragePermission()
+        val storagePermission = checkStoragePermission()
+        hasStoragePerm.value = storagePermission
         termuxTreeUri.value = loadTermuxTreeUri()
         val runPermissionGranted = DeepBridgeClient.hasTermuxRunPermission(this)
         termuxRunPermission.value = runPermissionGranted
         if (!runPermissionGranted) {
             termuxProbeStatus.value = "UNKNOWN"
         }
-        storageInfo.value = readStorageInfo()
+        storageInfo.value = if (storagePermission) {
+            readStorageInfo()
+        } else {
+            StorageReadState.Unavailable("Chưa cấp quyền truy cập bộ nhớ LOCAL")
+        }
     }
 
     private fun checkStoragePermission(): Boolean {
@@ -405,11 +410,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun readStorageInfo(): StorageInfo = runCatching {
+    private fun readStorageInfo(): StorageReadState = try {
         val st = StatFs(Environment.getExternalStorageDirectory().path)
-        val total = st.totalBytes.coerceAtLeast(1L)
-        val free = st.availableBytes.coerceAtLeast(0L)
-        val used = (total - free).coerceAtLeast(0L)
-        StorageInfo(used, total, free, used.toFloat() / total.toFloat())
-    }.getOrElse { StorageInfo(0L, 1L, 0L, 0f) }
+        val total = st.totalBytes
+        require(total > 0L) { "StatFs trả về tổng dung lượng không hợp lệ" }
+        val free = st.availableBytes.coerceIn(0L, total)
+        val used = (total - free).coerceIn(0L, total)
+        StorageReadState.Ready(
+            StorageInfo(
+                usedBytes = used,
+                totalBytes = total,
+                freeBytes = free,
+                ratio = used.toFloat() / total.toFloat()
+            )
+        )
+    } catch (e: Exception) {
+        StorageReadState.Unavailable(
+            e.message?.take(180) ?: "Không đọc được dung lượng LOCAL qua StatFs"
+        )
+    }
 }

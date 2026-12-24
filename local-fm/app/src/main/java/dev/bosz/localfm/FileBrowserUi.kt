@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -104,7 +105,7 @@ private data class PaneState(
 @Composable
 fun LocalFmApp(
     hasStoragePerm: Boolean,
-    storage: StorageInfo,
+    storage: StorageReadState,
     onRequestPermission: () -> Unit,
     onRefreshStorage: () -> Unit,
     externalOpen: ExternalOpenRequest? = null,
@@ -268,6 +269,36 @@ fun LocalFmApp(
     }
     var transferHistoryWarning by remember {
         mutableStateOf(initialTransferHistory.error)
+    }
+    var recentHomeFiles by remember(context) {
+        mutableStateOf(RecentHomeStore.load(context))
+    }
+
+    fun persistRecentHomeFile(item: RecentHomeItem) {
+        if (RecentHomeStore.record(context, item)) {
+            recentHomeFiles = RecentHomeStore.load(context)
+        } else {
+            statusText = "Không lưu được Recent Files; dữ liệu hiển thị trước đó được giữ nguyên."
+        }
+    }
+
+    val homeActivity = remember(recentHomeFiles, transferHistory) {
+        (
+            recentHomeFiles.map {
+                HomeActivityItem(
+                    timestamp = it.openedAt,
+                    title = "Mở ${it.name}",
+                    detail = it.zone.label
+                )
+            } +
+            transferHistory.map {
+                HomeActivityItem(
+                    timestamp = if (it.finishedAt > 0L) it.finishedAt else it.startedAt,
+                    title = it.title,
+                    detail = it.state.label
+                )
+            }
+        ).sortedByDescending { it.timestamp }.take(5)
     }
 
     fun applyTransferHistoryResult(result: TransferHistoryResult) {
@@ -1194,7 +1225,59 @@ fun LocalFmApp(
 
     val activeTermuxTreeUri = LocalTermuxSaf.current.treeUri
 
+    fun recordRecentDocument(src: DocSource) {
+        val item = when (src) {
+            is DocSource.Local -> RecentHomeItem(
+                zone = MediaZone.LOCAL,
+                type = "DOCUMENT",
+                name = src.displayName,
+                path = src.file.absolutePath,
+                size = src.file.length(),
+                modifiedAt = src.file.lastModified()
+            )
+            is DocSource.Saf -> RecentHomeItem(
+                zone = MediaZone.TERMUX,
+                type = "DOCUMENT",
+                name = src.displayName,
+                path = "",
+                uri = src.uri.toString(),
+                treeUri = activeTermuxTreeUri?.toString(),
+                parentDocumentId = src.parentDocumentId,
+                size = src.size
+            )
+            is DocSource.Deep -> RecentHomeItem(
+                zone = MediaZone.DEEP,
+                type = "DOCUMENT",
+                name = src.displayName,
+                path = src.path,
+                size = src.size
+            )
+        }
+        persistRecentHomeFile(item)
+    }
+
+    fun recordRecentMedia(target: FileItem) {
+        val item = RecentHomeItem(
+            zone = target.zone,
+            type = "MEDIA",
+            name = target.name,
+            path = when (target.zone) {
+                MediaZone.LOCAL -> target.path
+                MediaZone.TERMUX -> ""
+                MediaZone.DEEP -> target.deepPath ?: target.path
+            },
+            uri = target.uri?.toString(),
+            treeUri = target.treeUri?.toString()
+                ?: if (target.zone == MediaZone.TERMUX) activeTermuxTreeUri?.toString() else null,
+            parentDocumentId = target.parentDocumentId,
+            size = target.size,
+            modifiedAt = target.lastModified
+        )
+        persistRecentHomeFile(item)
+    }
+
     fun openDocumentSmart(src: DocSource) {
+        recordRecentDocument(src)
         if (!src.forceTextEditor && WebRunnerEngine.isHtmlFile(src.displayName)) {
             when (src) {
                 is DocSource.Local -> {
@@ -1234,6 +1317,8 @@ fun LocalFmApp(
             return
         }
 
+        recordRecentMedia(target)
+
         val sameKind = pool.filter {
             it.zone == target.zone &&
                 FileOps.mediaKindOf(it.file) == kind &&
@@ -1251,6 +1336,97 @@ fun LocalFmApp(
             initialIndex = idx,
             uriMap = uriMap
         )
+    }
+
+    fun openRecentHomeItem(item: RecentHomeItem) {
+        when (item.zone) {
+            MediaZone.LOCAL -> {
+                val file = File(item.path)
+                if (!file.exists()) {
+                    statusText = "Tệp LOCAL không còn tồn tại: ${item.name}"
+                    return
+                }
+                if (item.type == "MEDIA") {
+                    val target = FileItem(
+                        file, item.name, file.absolutePath, false,
+                        item.size, item.modifiedAt, MediaZone.LOCAL
+                    )
+                    openMedia(target, listOf(target))
+                } else {
+                    openDocumentSmart(DocSource.Local(file))
+                }
+            }
+
+            MediaZone.TERMUX -> {
+                val activeTree = activeTermuxTreeUri?.toString()
+                if (item.uri.isNullOrBlank() ||
+                    item.treeUri.isNullOrBlank() ||
+                    activeTree != item.treeUri
+                ) {
+                    statusText = "SAF scope đã đổi hoặc không còn quyền; không mở Recent TERMUX."
+                    return
+                }
+                val uri = Uri.parse(item.uri)
+                val tree = Uri.parse(item.treeUri)
+                if (item.type == "MEDIA") {
+                    val fakeFile = File("/termux/${item.name}")
+                    val target = FileItem(
+                        fakeFile, item.name, fakeFile.path, false,
+                        item.size, item.modifiedAt, MediaZone.TERMUX,
+                        uri = uri, treeUri = tree,
+                        parentDocumentId = item.parentDocumentId
+                    )
+                    openMedia(target, listOf(target))
+                } else {
+                    openDocumentSmart(
+                        DocSource.Saf(
+                            uri = uri,
+                            name = item.name,
+                            size = item.size,
+                            parentDocumentId = item.parentDocumentId
+                        )
+                    )
+                }
+            }
+
+            MediaZone.DEEP -> {
+                if (!deepConnected) {
+                    statusText = "DEEP Bridge chưa kết nối; không mở Recent DEEP."
+                    mode = ViewMode.DEEP
+                    return
+                }
+                if (item.path.isBlank()) {
+                    statusText = "Recent DEEP thiếu đường dẫn nguồn."
+                    return
+                }
+                if (item.type == "MEDIA") {
+                    val file = File(item.path)
+                    val target = FileItem(
+                        file, item.name, item.path, false,
+                        item.size, item.modifiedAt, MediaZone.DEEP,
+                        uri = DeepBridgeProto.mediaUriForPath(item.path),
+                        deepPath = item.path
+                    )
+                    openMedia(target, listOf(target))
+                } else {
+                    openDocumentSmart(
+                        DocSource.Deep(
+                            path = item.path,
+                            name = item.name,
+                            size = item.size
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(mode) {
+        if (mode == ViewMode.HOME) {
+            BgRunner.run({ DeepBridgeClient.refreshStatus() }) { state ->
+                deepConnected = state.connected
+            }
+        }
     }
 
     LaunchedEffect(sortOrder) {
@@ -2142,6 +2318,11 @@ fun LocalFmApp(
                 ViewMode.HOME -> HomeDashboard(
                     storage = storage,
                     localReady = hasStoragePerm,
+                    recentFiles = recentHomeFiles,
+                    recentTasks = transferHistory.take(3),
+                    recentActivity = homeActivity,
+                    historyWarning = transferHistoryWarning,
+                    onOpenRecentFile = { openRecentHomeItem(it) },
                     termuxStatus = termuxProviderState,
                     termuxDetail = termuxProviderDetail,
                     deepConnected = deepConnected,
@@ -3564,8 +3745,13 @@ private fun PermissionBanner(onRequestPermission: () -> Unit) {
 
 @Composable
 private fun HomeDashboard(
-    storage: StorageInfo,
+    storage: StorageReadState,
     localReady: Boolean,
+    recentFiles: List<RecentHomeItem>,
+    recentTasks: List<TransferTaskRecord>,
+    recentActivity: List<HomeActivityItem>,
+    historyWarning: String?,
+    onOpenRecentFile: (RecentHomeItem) -> Unit,
     termuxStatus: String,
     termuxDetail: String,
     deepConnected: Boolean,
@@ -3583,7 +3769,9 @@ private fun HomeDashboard(
     onOpenAiHub: () -> Unit,
     onOpenArchives: () -> Unit
 ) {
-    val pct = (storage.ratio.coerceIn(0f, 1f) * 100f).toInt()
+    val storageInfo = (storage as? StorageReadState.Ready)?.info
+    val storageError = (storage as? StorageReadState.Unavailable)?.reason
+    val pct = storageInfo?.ratio?.coerceIn(0f, 1f)?.times(100f)?.toInt()
     val termuxStatusLabel = when (termuxStatus) {
         "CONNECTED" -> "Provider OK"
         "CHECKING" -> "Đang kiểm tra"
@@ -3597,7 +3785,7 @@ private fun HomeDashboard(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         // 1) Khoi Bento bat doi xung: Trai = Vong do dung luong | Phai = 2 cua so MT + Ro trang
@@ -3615,25 +3803,39 @@ private fun HomeDashboard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                EmberStorageRing(progress = storage.ratio, size = 84.dp, strokeWidth = 7.5.dp)
+                if (storageInfo != null) {
+                    EmberStorageRing(progress = storageInfo.ratio, size = 84.dp, strokeWidth = 7.5.dp)
+                } else {
+                    Text("—", color = TextSub, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "Đã dùng $pct%",
+                        if (storageInfo != null) "Đã dùng $pct%" else "Dung lượng chưa khả dụng",
                         color = TextMain,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.5.sp,
                         maxLines = 1
                     )
                     Text(
-                        "${FileOps.formatGb(storage.usedBytes)} / ${FileOps.formatGb(storage.totalBytes)}",
+                        storageInfo?.let {
+                            "${FileOps.formatGb(it.usedBytes)} / ${FileOps.formatGb(it.totalBytes)}"
+                        } ?: storageError ?: "Chưa có dữ liệu StatFs",
                         color = TextSub,
                         fontSize = 10.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        if (localReady) "LOCAL • Quyền lưu trữ OK" else "LOCAL • Cần cấp quyền",
-                        color = if (localReady) FmTheme.c.green else FmTheme.c.accentGold,
+                        when {
+                            !localReady -> "LOCAL • Cần cấp quyền"
+                            storageInfo != null -> "LOCAL • Đã đo dung lượng"
+                            else -> "LOCAL • Không đo được dung lượng"
+                        },
+                        color = when {
+                            !localReady -> FmTheme.c.accentGold
+                            storageInfo != null -> FmTheme.c.green
+                            else -> FmTheme.c.accentCrimson
+                        },
                         fontSize = 9.sp,
                         maxLines = 1
                     )
@@ -3733,6 +3935,122 @@ private fun HomeDashboard(
                 modifier = Modifier.weight(1f),
                 onClick = onOpenDeep
             )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.22f)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Recent Files", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (recentFiles.isEmpty()) {
+                Text("Chưa có tệp/media được mở gần đây.", color = TextSub, fontSize = 11.sp)
+            } else {
+                recentFiles.take(4).forEach { item ->
+                    val detail = when (item.zone) {
+                        MediaZone.LOCAL -> item.path
+                        MediaZone.TERMUX -> "SAF • ${item.parentDocumentId ?: "không có parent context"}"
+                        MediaZone.DEEP -> item.path
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenRecentFile(item) }
+                            .background(CardAlt)
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                item.name,
+                                color = TextMain,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${item.zone.label} • $detail",
+                                color = TextSub,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text("MỞ", color = FmTheme.c.accent, fontSize = 9.sp)
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.18f)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text("Recent Tasks", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (!historyWarning.isNullOrBlank()) {
+                Text(historyWarning, color = FmTheme.c.accentCrimson, fontSize = 10.sp)
+            }
+            if (recentTasks.isEmpty()) {
+                Text("Chưa có tác vụ chuyển dữ liệu.", color = TextSub, fontSize = 11.sp)
+            } else {
+                recentTasks.take(3).forEach { task ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(task.title, color = TextMain, fontSize = 11.sp, maxLines = 1)
+                            Text(
+                                "${task.doneItems}/${task.totalItems} mục • ${task.state.label}",
+                                color = TextSub,
+                                fontSize = 9.sp
+                            )
+                        }
+                        Text(
+                            "${task.successCount} ✓  ${task.failedCount} !",
+                            color = TextSub,
+                            fontSize = 9.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.16f)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text("Recent Activity", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (recentActivity.isEmpty()) {
+                Text("Chưa có hoạt động được ghi nhận.", color = TextSub, fontSize = 11.sp)
+            } else {
+                recentActivity.forEach { activity ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            activity.title,
+                            color = TextMain,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(activity.detail, color = TextSub, fontSize = 9.sp)
+                    }
+                }
+            }
         }
 
         // 3) Thanh be noi dang vien thuoc (Floating Pill Dock): Termux | AI Hub | Vung sau
