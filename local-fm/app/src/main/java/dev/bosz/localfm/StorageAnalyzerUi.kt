@@ -1268,9 +1268,9 @@ fun StorageAnalyzerScreen(
             },
             text = {
                 Text(
-                    "Ứng dụng kiểm tra từng tệp trước khi trả về vị trí cũ. " +
-                        "Tệp đã thay đổi hoặc bị xung đột sẽ được giữ lại trong " +
-                        "danh sách cần hoàn tác, không bị ghi đè.",
+                    "Ứng dụng xác minh kích thước, thời gian sửa đổi và SHA-256 " +
+                        "trước khi trả tệp về vị trí cũ. Tệp đổi nội dung hoặc bị " +
+                        "xung đột sẽ được giữ nguyên và giữ lại trong danh sách Undo.",
                     color = AzTextSub,
                     fontSize = 13.sp
                 )

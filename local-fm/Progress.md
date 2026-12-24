@@ -666,3 +666,21 @@ Ràng buộc:
 - Lỗi nằm trong command orchestration, không phải source hoặc Gradle.
 - Checkpoint được bổ sung bằng mutation riêng; không chạy lại build và không sửa source.
 - Functional acceptance Storage Analyzer: **UNKNOWN**; vẫn cần kiểm tra thực tế scan lỗi, duplicate deletion, stale Reorg preview và Undo trên thiết bị.
+
+
+## Storage Analyzer — Undo SHA-256 integrity — 20261224T005112Z-12089
+
+- Cloud baseline và Local HEAD trước mutation: `0c6e370ce4e2c70f10ffad710fba2cd4016f38fc`.
+- Phạm vi: tăng tính toàn vẹn của Reorg Undo; không thay đổi phân loại hoặc phạm vi gom.
+- `StorageAnalyzerEngine.kt`: ghi SHA-256 vào từng `ReorgUndoEntry`; xác minh hash sau khi gom, trước khi hoàn tác và sau khi trả về vị trí cũ.
+- Nếu file đã thay nội dung nhưng giữ nguyên kích thước/thời gian sửa đổi, Undo từ chối xử lý và giữ mục trong nhật ký.
+- `StorageAnalyzerUi.kt`: mô tả rõ xác minh SHA-256 trong luồng Undo.
+- Engine SHA-256: `0ac2675b05beb9fb1ddac2a4465ea3d422eb9274f1a1daad5cef7c198ed0ca4f`.
+- UI SHA-256: `42ef371f8bb4afb82607e85339104cdaa5cd67d1f7f0f51e8226eebff153d6b4`.
+- `artifacts/build.sh` SHA-256: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`; không sửa build script.
+- Release build/install: **PASS**.
+- Build session: `20261224T005113Z-12122`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261224T005113Z-12122/gradle-full.log`.
+- APK SHA-256: `250f5347e432bc8605a8b8f2ce1c7dd9c6ea08c99d8dd5669093b424113d7732`.
+- Backup session: `~/None/backup/local-fm/20261224T005112Z-12089/`.
+- Functional acceptance: **UNKNOWN** cho đến khi kiểm tra trực tiếp Reorg, Undo và tình huống file bị thay nội dung trên thiết bị.

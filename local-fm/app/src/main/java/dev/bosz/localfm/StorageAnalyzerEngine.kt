@@ -938,7 +938,8 @@ data class ReorgUndoEntry(
     val originalSource: File,
     val movedDestination: File,
     val size: Long,
-    val lastModified: Long
+    val lastModified: Long,
+    val sha256: String
 )
 
 data class ReorgUndoLog(
@@ -1896,6 +1897,20 @@ object StorageAnalyzerEngine {
                         )
                     }
 
+                    val sourceSha256 = computeFullSha256(move.source)
+                        ?: throw IllegalStateException(
+                            "Không xác minh được SHA-256 nguồn: ${move.source.name}"
+                        )
+
+                    if (!move.source.isFile ||
+                        move.source.length() != move.size ||
+                        move.source.lastModified() != move.lastModified
+                    ) {
+                        throw IllegalStateException(
+                            "Nguồn thay đổi trong lúc xác minh SHA-256: ${move.source.name}"
+                        )
+                    }
+
                     if (move.targetFile.exists()) {
                         throw IllegalStateException(
                             "Đích đã tồn tại: ${move.targetFile.name}"
@@ -1930,17 +1945,25 @@ object StorageAnalyzerEngine {
                                 originalSource = move.source,
                                 movedDestination = move.targetFile,
                                 size = move.size,
-                                lastModified = move.targetFile.lastModified()
+                                lastModified = move.targetFile.lastModified(),
+                                sha256 = sourceSha256
                             )
                         )
                     }
 
+                    val movedSha256 = if (move.targetFile.isFile) {
+                        computeFullSha256(move.targetFile)
+                    } else {
+                        null
+                    }
+
                     if (!move.targetFile.isFile ||
                         move.targetFile.length() != move.size ||
-                        move.source.exists()
+                        move.source.exists() ||
+                        movedSha256 != sourceSha256
                     ) {
                         throw IllegalStateException(
-                            "Không xác nhận được kết quả di chuyển: ${move.source.name}"
+                            "Không xác minh được dữ liệu sau khi gom (SHA-256): ${move.source.name}"
                         )
                     }
 
@@ -2002,7 +2025,8 @@ object StorageAnalyzerEngine {
                     if (!moved.exists()) {
                         if (original.isFile &&
                             original.length() == entry.size &&
-                            original.lastModified() == entry.lastModified
+                            original.lastModified() == entry.lastModified &&
+                            computeFullSha256(original) == entry.sha256
                         ) {
                             ok++
                             continue
@@ -2021,10 +2045,11 @@ object StorageAnalyzerEngine {
 
                     if (!moved.isFile ||
                         moved.length() != entry.size ||
-                        moved.lastModified() != entry.lastModified
+                        moved.lastModified() != entry.lastModified ||
+                        computeFullSha256(moved) != entry.sha256
                     ) {
                         throw IllegalStateException(
-                            "Tệp đã thay đổi sau khi gom: ${moved.name}"
+                            "Tệp đã thay đổi nội dung sau khi gom (SHA-256 không khớp): ${moved.name}"
                         )
                     }
 
@@ -2043,10 +2068,11 @@ object StorageAnalyzerEngine {
 
                     if (!original.isFile ||
                         original.length() != entry.size ||
-                        original.lastModified() != entry.lastModified
+                        original.lastModified() != entry.lastModified ||
+                        computeFullSha256(original) != entry.sha256
                     ) {
                         throw IllegalStateException(
-                            "Không xác nhận được tệp sau hoàn tác: ${original.name}"
+                            "Không xác minh được SHA-256 sau hoàn tác: ${original.name}"
                         )
                     }
 
