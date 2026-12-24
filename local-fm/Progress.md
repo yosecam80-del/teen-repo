@@ -642,3 +642,27 @@ Ràng buộc:
 - Release build/install: **PASS**, exit `0`.
 - Runtime Analyzer: UNKNOWN cho đến khi Release build/install và kiểm tra thiết bị đạt.
 
+
+## Storage Analyzer — duplicate/reorg safety — 20261224T003745Z-25775
+
+### Kết quả thực thi và sửa lỗi checkpoint
+
+- Mutation session: `20261224T003745Z-25775`.
+- Cloud baseline và Local HEAD sau push: `3540492fb7dc753c8ba519e4cdaec6e42f774a9b`.
+- Push: PASS theo xác nhận của người vận hành; origin/main đã xác nhận cùng SHA.
+- Source mutation: PASS — `StorageAnalyzerEngine.kt`, `StorageAnalyzerUi.kt`.
+- Engine SHA-256: `880ba94c6e62ab6aff22b7e6ccc9ca9c29ada2d6ec906f798fe61e682c720f8a`.
+- UI SHA-256: `eec572debd3a4db5fbf718469bca679b1edcc6c49b31eda5bcfd0b2f56554c6d`.
+- Release build/install: **PASS**.
+- Build session: `20261224T003746Z-25827`.
+- Gradle: `BUILD SUCCESSFUL`.
+- APK verify: PASS.
+- Permission check: PASS (`0 ACCESS_NETWORK_STATE`).
+- Runtime smoke: PASS; PID `17867`, version `0.8.7-icon-media-studio`.
+- APK SHA-256: `54e62a779bcc6e422d43bef7ff6ea0cf68bd2879ee2781c61639293e3fded909`.
+- Build script SHA-256: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`; không thay đổi.
+- Kotlin compiler warnings: 14 dòng, không làm build thất bại; chưa xử lý trong checkpoint này.
+- Lỗi điều phối checkpoint ban đầu: shell dừng vì tham chiếu biến `RUN_ID` chưa khai báo dưới `set -u`; biến session đúng là `SESSION`.
+- Lỗi nằm trong command orchestration, không phải source hoặc Gradle.
+- Checkpoint được bổ sung bằng mutation riêng; không chạy lại build và không sửa source.
+- Functional acceptance Storage Analyzer: **UNKNOWN**; vẫn cần kiểm tra thực tế scan lỗi, duplicate deletion, stale Reorg preview và Undo trên thiết bị.
