@@ -439,7 +439,7 @@ fun LocalFmApp(
     }
     var termuxProviderDetail by remember(termuxTreeUri) {
         mutableStateOf(
-            if (termuxTreeUri == null) "Chưa chọn SAF tree" else "Đang kiểm tra provider"
+            if (termuxTreeUri == null) "Chưa chọn thư mục Termux" else "Đang kiểm tra quyền truy cập"
         )
     }
     val termuxProbeSeq = remember { AtomicLong(0L) }
@@ -451,12 +451,12 @@ fun LocalFmApp(
         val tree = termuxTreeUri
         if (tree == null) {
             termuxProviderState = "NOT_CONFIGURED"
-            termuxProviderDetail = "Chưa chọn SAF tree"
+            termuxProviderDetail = "Chưa chọn thư mục Termux"
             return@LaunchedEffect
         }
 
         termuxProviderState = "CHECKING"
-        termuxProviderDetail = "Đang kiểm tra nhà cung cấp tài liệu"
+        termuxProviderDetail = "Đang kiểm tra quyền truy cập"
 
         BgRunner.run({
             runCatching {
@@ -481,7 +481,7 @@ fun LocalFmApp(
                 onFailure = {
                     termuxProviderState = "ERROR"
                     termuxProviderDetail =
-                        it.message ?: "Không đọc được SAF provider"
+                        "Không thể đọc thư mục gốc"
                 }
             )
         }
@@ -2773,11 +2773,11 @@ fun LocalFmApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val navItems = listOf(
-                Triple("⌂", "Home", MainTab.HOME),
-                Triple("▤", "Explorer", MainTab.EXPLORER),
-                Triple("▧", "Media", MainTab.MEDIA),
-                Triple("⇄", "Transfer", MainTab.TRANSFER),
-                Triple("⚙", "Tools", MainTab.TOOLS)
+                Triple("⌂", "Trang chủ", MainTab.HOME),
+                Triple("▤", "Duyệt", MainTab.EXPLORER),
+                Triple("▧", "Đa phương tiện", MainTab.MEDIA),
+                Triple("⇄", "Chuyển", MainTab.TRANSFER),
+                Triple("⚙", "Công cụ", MainTab.TOOLS)
             )
             navItems.forEach { (glyph, label, tab) ->
                 Column(
@@ -3788,10 +3788,10 @@ private fun HomeDashboard(
     val pct = storageInfo?.ratio?.coerceIn(0f, 1f)?.times(100f)?.toInt()
 
     val termuxStatusLabel = when (termuxStatus) {
-        "CONNECTED" -> "Nhà cung cấp hoạt động"
+        "CONNECTED" -> "Đã kết nối"
         "CHECKING" -> "Đang kiểm tra"
         "ERROR" -> "Lỗi truy cập"
-        else -> "Chưa cấp SAF"
+        else -> "Chưa kết nối"
     }
     val termuxStatusTint = when (termuxStatus) {
         "CONNECTED" -> FmTheme.c.green
@@ -3881,7 +3881,7 @@ private fun HomeDashboard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "2 Cửa sổ MT",
+                            "Cửa sổ kép",
                             color = TextMain,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp,
@@ -3895,7 +3895,7 @@ private fun HomeDashboard(
                         )
                     }
                     Text(
-                        "Chia dọc Trái | Phải",
+                        "Chia trái / phải",
                         color = FmTheme.c.accent,
                         fontSize = 10.5.sp,
                         maxLines = 1
@@ -3953,7 +3953,7 @@ private fun HomeDashboard(
                 ZoneStatusTile(
                     title = "LOCAL",
                     status = if (localReady) "Sẵn sàng" else "Cần quyền",
-                    detail = if (localReady) "All Files Access" else "Chạm để cấp quyền",
+                    detail = if (localReady) "Quyền truy cập toàn bộ tệp" else "Chạm để cấp quyền",
                     tint = if (localReady) FmTheme.c.green else FmTheme.c.accentGold,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = {
@@ -3977,13 +3977,13 @@ private fun HomeDashboard(
                 ZoneStatusTile(
                     title = "DEEP",
                     status = if (deepConnected) "Cầu nối hoạt động" else "Chưa bật",
-                    detail = if (deepConnected) "Binder khả dụng" else "Kích từ Termux",
+                    detail = if (deepConnected) "Kết nối hệ thống sẵn sàng" else "Mở Termux để bật cầu nối",
                     tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accentGold,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = onOpenDeep
                 )
                 ZoneStatusTile(
-                    title = "AI HUB",
+                    title = "Trung tâm AI",
                     status = "Trung tâm AI",
                     detail = "Mô hình & công cụ",
                     tint = FmTheme.c.accentCore,
