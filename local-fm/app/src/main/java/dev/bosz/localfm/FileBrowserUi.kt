@@ -282,25 +282,6 @@ fun LocalFmApp(
         }
     }
 
-    val homeActivity = remember(recentHomeFiles, transferHistory) {
-        (
-            recentHomeFiles.map {
-                HomeActivityItem(
-                    timestamp = it.openedAt,
-                    title = "Mở ${it.name}",
-                    detail = it.zone.label
-                )
-            } +
-            transferHistory.map {
-                HomeActivityItem(
-                    timestamp = if (it.finishedAt > 0L) it.finishedAt else it.startedAt,
-                    title = it.title,
-                    detail = it.state.label
-                )
-            }
-        ).sortedByDescending { it.timestamp }.take(5)
-    }
-
     fun applyTransferHistoryResult(result: TransferHistoryResult) {
         if (result.error == null) {
             transferHistory = result.records
@@ -2318,11 +2299,8 @@ fun LocalFmApp(
                 ViewMode.HOME -> HomeDashboard(
                     storage = storage,
                     localReady = hasStoragePerm,
-                    recentFiles = recentHomeFiles,
                     recentTasks = transferHistory.take(3),
-                    recentActivity = homeActivity,
                     historyWarning = transferHistoryWarning,
-                    onOpenRecentFile = { openRecentHomeItem(it) },
                     termuxStatus = termuxProviderState,
                     termuxDetail = termuxProviderDetail,
                     deepConnected = deepConnected,
@@ -2386,6 +2364,8 @@ fun LocalFmApp(
                     category = activeCategory ?: MediaCategory.IMAGES,
                     zone = activeMediaZone,
                     items = categoryItems,
+                    recentMedia = recentHomeFiles.filter { it.zone == activeMediaZone && it.type == "MEDIA" },
+                    onOpenRecentMedia = { openRecentHomeItem(it) },
                     loading = categoryLoading,
                     error = categoryError,
                     notice = categoryNotice,
@@ -3747,11 +3727,8 @@ private fun PermissionBanner(onRequestPermission: () -> Unit) {
 private fun HomeDashboard(
     storage: StorageReadState,
     localReady: Boolean,
-    recentFiles: List<RecentHomeItem>,
     recentTasks: List<TransferTaskRecord>,
-    recentActivity: List<HomeActivityItem>,
     historyWarning: String?,
-    onOpenRecentFile: (RecentHomeItem) -> Unit,
     termuxStatus: String,
     termuxDetail: String,
     deepConnected: Boolean,
@@ -3769,6 +3746,7 @@ private fun HomeDashboard(
     onOpenAiHub: () -> Unit,
     onOpenArchives: () -> Unit
 ) {
+    var showRecentTasks by remember { mutableStateOf(false) }
     val storageInfo = (storage as? StorageReadState.Ready)?.info
     val storageError = (storage as? StorageReadState.Unavailable)?.reason
     val pct = storageInfo?.ratio?.coerceIn(0f, 1f)?.times(100f)?.toInt()
@@ -3937,55 +3915,20 @@ private fun HomeDashboard(
             )
         }
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.22f)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { showRecentTasks = !showRecentTasks }
+                .background(CardAlt)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Recent Files", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            if (recentFiles.isEmpty()) {
-                Text("Chưa có tệp/media được mở gần đây.", color = TextSub, fontSize = 11.sp)
-            } else {
-                recentFiles.take(4).forEach { item ->
-                    val detail = when (item.zone) {
-                        MediaZone.LOCAL -> item.path
-                        MediaZone.TERMUX -> "SAF • ${item.parentDocumentId ?: "không có parent context"}"
-                        MediaZone.DEEP -> item.path
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenRecentFile(item) }
-                            .background(CardAlt)
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                item.name,
-                                color = TextMain,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${item.zone.label} • $detail",
-                                color = TextSub,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text("MỞ", color = FmTheme.c.accent, fontSize = 9.sp)
-                    }
-                }
-            }
+            Text("Lịch sử tác vụ", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            Text(if (showRecentTasks) "Ẩn ▲" else "Hiện ▼", color = FmTheme.c.accentGold, fontSize = 10.sp)
         }
-
+        if (showRecentTasks) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4019,35 +3962,6 @@ private fun HomeDashboard(
                             color = TextSub,
                             fontSize = 9.sp
                         )
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.16f)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Text("Recent Activity", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            if (recentActivity.isEmpty()) {
-                Text("Chưa có hoạt động được ghi nhận.", color = TextSub, fontSize = 11.sp)
-            } else {
-                recentActivity.forEach { activity ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            activity.title,
-                            color = TextMain,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(activity.detail, color = TextSub, fontSize = 9.sp)
                     }
                 }
             }

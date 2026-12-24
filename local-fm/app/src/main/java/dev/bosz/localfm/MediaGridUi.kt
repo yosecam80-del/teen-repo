@@ -1169,6 +1169,8 @@ fun CategoryAlbumView(
     category: MediaCategory,
     zone: MediaZone,
     items: List<FileItem>,
+    recentMedia: List<RecentHomeItem> = emptyList(),
+    onOpenRecentMedia: (RecentHomeItem) -> Unit = {},
     loading: Boolean,
     error: String? = null,
     notice: String? = null,
@@ -1267,6 +1269,109 @@ fun CategoryAlbumView(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+
+        if (activeAlbum == null && items.any { !it.isDir }) {
+            val newestItems = remember(items) {
+                items.asSequence()
+                    .filter { !it.isDir }
+                    .sortedByDescending { it.lastModified }
+                    .take(3)
+                    .toList()
+            }
+            if (newestItems.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(GridTileBg)
+                        .padding(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        "Mới nhất",
+                        color = GridTextMain,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    newestItems.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onItemOpen(item, items) }
+                                .padding(horizontal = 5.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("✦", color = FmTheme.c.accentGold, fontSize = 15.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    item.name,
+                                    color = GridTextMain,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    FileOps.formatTime(item.lastModified),
+                                    color = GridTextSub,
+                                    fontSize = 9.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            Text("MỞ", color = FmTheme.c.accent, fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeAlbum == null && recentMedia.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(GridTileBg)
+                    .padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    "Đã mở gần đây",
+                    color = GridTextMain,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                recentMedia.take(3).forEach { recent ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onOpenRecentMedia(recent) }
+                            .padding(horizontal = 5.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("↗", color = FmTheme.c.green, fontSize = 14.sp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                recent.name,
+                                color = GridTextMain,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "Đã mở • ${FileOps.formatTime(recent.openedAt)}",
+                                color = GridTextSub,
+                                fontSize = 9.sp,
+                                maxLines = 1
+                            )
+                        }
+                        Text("MỞ", color = FmTheme.c.accent, fontSize = 9.sp)
+                    }
+                }
+            }
         }
 
         when {
