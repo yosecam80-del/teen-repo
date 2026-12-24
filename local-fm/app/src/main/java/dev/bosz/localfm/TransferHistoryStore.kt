@@ -30,13 +30,21 @@ data class TransferTaskRecord(
     val message: String
 )
 
+data class TransferHistoryResult(
+    val records: List<TransferTaskRecord>,
+    val error: String? = null
+)
+
 object TransferHistoryStore {
+    private const val PERSIST_ERROR =
+        "Không lưu được lịch sử tác vụ. Danh sách đang hiển thị có thể chưa được lưu bền vững."
+
     private const val PREFS_NAME = "localfm_transfer_history_v1"
     private const val KEY_JSON = "history_json_v1"
     private const val MAX_RECORDS = 50
     private val lock = Any()
 
-    fun load(context: Context): List<TransferTaskRecord> = synchronized(lock) {
+    fun load(context: Context): TransferHistoryResult = synchronized(lock) {
         val rows = read(context)
         val now = System.currentTimeMillis()
         val recovered = rows.map { row ->
@@ -53,11 +61,15 @@ object TransferHistoryStore {
                 row
             }
         }
-        if (recovered != rows) persist(context, recovered)
-        recovered.sortedByDescending { it.startedAt }
+        val sorted = recovered.sortedByDescending { it.startedAt }
+        if (recovered != rows && !persist(context, recovered)) {
+            TransferHistoryResult(sorted, PERSIST_ERROR)
+        } else {
+            TransferHistoryResult(sorted)
+        }
     }
 
-    fun start(context: Context, taskId: String): List<TransferTaskRecord> =
+    fun start(context: Context, taskId: String): TransferHistoryResult =
         synchronized(lock) {
             val rows = read(context)
             val entry = TransferTaskRecord(
@@ -78,14 +90,17 @@ object TransferHistoryStore {
             )
             val next = (listOf(entry) + rows.filterNot { it.id == taskId })
                 .take(MAX_RECORDS)
-            persist(context, next)
-            next
+            if (persist(context, next)) {
+                TransferHistoryResult(next)
+            } else {
+                TransferHistoryResult(rows, PERSIST_ERROR)
+            }
         }
 
     fun markCancelling(
         context: Context,
         taskId: String
-    ): List<TransferTaskRecord> = synchronized(lock) {
+    ): TransferHistoryResult = synchronized(lock) {
         val rows = read(context)
         val next = rows.map { row ->
             if (row.id == taskId && row.state == TransferTaskState.RUNNING) {
@@ -95,8 +110,11 @@ object TransferHistoryStore {
                 )
             } else row
         }
-        persist(context, next)
-        next
+        if (persist(context, next)) {
+            TransferHistoryResult(next)
+        } else {
+            TransferHistoryResult(rows, PERSIST_ERROR)
+        }
     }
 
     fun complete(
@@ -104,7 +122,7 @@ object TransferHistoryStore {
         taskId: String,
         progress: TransferProgress?,
         summary: TransferSummary
-    ): List<TransferTaskRecord> = synchronized(lock) {
+    ): TransferHistoryResult = synchronized(lock) {
         val rows = read(context)
         val now = System.currentTimeMillis()
         val base = rows.firstOrNull { it.id == taskId } ?: TransferTaskRecord(
@@ -177,8 +195,11 @@ object TransferHistoryStore {
         val next = (listOf(completed) + rows.filterNot { it.id == taskId })
             .sortedByDescending { it.startedAt }
             .take(MAX_RECORDS)
-        persist(context, next)
-        next
+        if (persist(context, next)) {
+            TransferHistoryResult(next)
+        } else {
+            TransferHistoryResult(rows, PERSIST_ERROR)
+        }
     }
 
     private fun read(context: Context): List<TransferTaskRecord> = runCatching {
@@ -229,7 +250,7 @@ object TransferHistoryStore {
     private fun persist(
         context: Context,
         rows: List<TransferTaskRecord>
-    ) {
+    ): Boolean {
         val array = JSONArray()
         rows.take(MAX_RECORDS).forEach { row ->
             array.put(
@@ -251,12 +272,12 @@ object TransferHistoryStore {
             )
         }
 
-        runCatching {
+        return runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_JSON, array.toString())
                 .commit()
-        }
+        }.getOrDefault(false)
     }
 }

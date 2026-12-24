@@ -737,3 +737,22 @@ Ràng buộc:
 - APK backup trước build: `/data/data/com.termux/files/home/None/backup/local-fm/20261224T012849Z-21664/app-release.apk.before`.
 - Nghiệm thu UI/lịch sử trên thiết bị: **UNKNOWN**, chờ Bosz kiểm tra trực tiếp.
 - Queue thật và Retry: **CHƯA TRIỂN KHAI**; cần scheduler và per-item outcomes riêng.
+
+
+## Transfer Center — persistence failure handling — 20261224T014351Z-27735
+
+- Cloud baseline: `main @ 59a33ec52cdb72949508f86952f0cf2d9baabdad`.
+- Phạm vi: kiểm tra kết quả `SharedPreferences.commit()` và không giả lập trạng thái lịch sử đã lưu khi persistence thất bại.
+- `TransferHistoryStore.kt`: `persist()` trả Boolean; exception và commit=false đều được xem là thất bại.
+- `load/start/markCancelling/complete`: trả kết quả gồm records và cảnh báo persistence.
+- `FileBrowserUi.kt`: chỉ cập nhật danh sách lịch sử sau commit thành công; Transfer Center hiển thị cảnh báo khi lưu thất bại.
+- Source SHA-256: `TransferHistoryStore.kt` `4a0e4878cfb9697b58c4c1530f60a318a87076f20d94cd15014f56a60b7d5309`; `FileBrowserUi.kt` `c2e8d014c9d0a3dbbabc7d6b1e7acd91e16e5ff3d10d78099d30ba1011fb36e1`.
+- Source mutation: **PASS** theo patcher.
+- Release build/install: **PASS**.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261224T014351Z-27735/release-install.out`.
+- APK SHA-256: `3012a32acc69c89072f572e9d699e8238157e74f1aefddd9d0d4b86b4646c02e`.
+- `artifacts/build.sh` SHA-256 trước/sau: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e` / `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Build script có thay đổi: **KHÔNG**.
+- Runtime persistence failure injection: **UNKNOWN**, chưa mô phỏng SharedPreferences commit=false hoặc exception trên thiết bị.
+- UI/history acceptance: **UNKNOWN**, chờ Bosz kiểm tra trực tiếp.
+- Không thay đổi FileTransferEngine, TransferFailureReporter, semantics COPY/MOVE/DELETE, queue hoặc retry.

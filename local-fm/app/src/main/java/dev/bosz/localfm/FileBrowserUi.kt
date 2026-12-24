@@ -260,21 +260,40 @@ fun LocalFmApp(
     var activeTransferHandle by remember { mutableStateOf<TransferHandle?>(null) }
 
     var activeTransferTaskId by remember { mutableStateOf<String?>(null) }
-    var transferHistory by remember { mutableStateOf(TransferHistoryStore.load(context)) }
+    val initialTransferHistory = remember(context) {
+        TransferHistoryStore.load(context)
+    }
+    var transferHistory by remember {
+        mutableStateOf(initialTransferHistory.records)
+    }
+    var transferHistoryWarning by remember {
+        mutableStateOf(initialTransferHistory.error)
+    }
+
+    fun applyTransferHistoryResult(result: TransferHistoryResult) {
+        if (result.error == null) {
+            transferHistory = result.records
+            transferHistoryWarning = null
+        } else {
+            transferHistoryWarning = result.error
+        }
+    }
 
     fun beginTrackedTransfer(): String {
         val id = java.util.UUID.randomUUID().toString()
         activeTransferTaskId = id
-        transferHistory = TransferHistoryStore.start(context, id)
+        applyTransferHistoryResult(TransferHistoryStore.start(context, id))
         return id
     }
 
     fun finishTrackedTransfer(taskId: String, summary: TransferSummary) {
-        transferHistory = TransferHistoryStore.complete(
-            context = context,
-            taskId = taskId,
-            progress = activeTransfer,
-            summary = summary
+        applyTransferHistoryResult(
+            TransferHistoryStore.complete(
+                context = context,
+                taskId = taskId,
+                progress = activeTransfer,
+                summary = summary
+            )
         )
         if (activeTransferTaskId == taskId) {
             activeTransferTaskId = null
@@ -284,7 +303,9 @@ fun LocalFmApp(
     fun cancelTrackedTransfer() {
         activeTransferHandle?.cancel()
         val id = activeTransferTaskId ?: return
-        transferHistory = TransferHistoryStore.markCancelling(context, id)
+        applyTransferHistoryResult(
+            TransferHistoryStore.markCancelling(context, id)
+        )
     }
     var metaVersion by remember { mutableStateOf(0) }
     val selectedMainTab = when {
@@ -2113,6 +2134,7 @@ fun LocalFmApp(
                     progress = activeTransfer,
                     clipboardCount = clipboard?.items?.size ?: 0,
                     history = transferHistory,
+                    historyWarning = transferHistoryWarning,
                     onCancel = { cancelTrackedTransfer() }
                 )
             } else {
@@ -3287,6 +3309,7 @@ private fun TransferCenterPanel(
     progress: TransferProgress?,
     clipboardCount: Int,
     history: List<TransferTaskRecord>,
+    historyWarning: String?,
     onCancel: () -> Unit
 ) {
     Column(
@@ -3378,6 +3401,14 @@ private fun TransferCenterPanel(
             ) {
                 Text(if (progress.cancelling) "Đang hủy…" else "Hủy tác vụ")
             }
+        }
+
+        historyWarning?.let { warning ->
+            Text(
+                warning,
+                color = DangerRed,
+                fontSize = 11.sp
+            )
         }
 
         Text(
