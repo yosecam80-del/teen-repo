@@ -492,6 +492,46 @@ Các bằng chứng source đã đối chiếu tại snapshot Cloud `main` trong
 
 Mọi kết luận implementation hoặc runtime phải được cập nhật bằng source snapshot và output thực tế. Khi chưa có bằng chứng, ghi UNKNOWN/chưa nghiệm thu.
 
+### 13.11. Quy chuẩn thị giác và ngôn ngữ UI/UX — Cosmic Black
+
+#### Mục tiêu trải nghiệm
+- Giao diện tinh gọn, dễ dùng, dễ hiểu và dễ dump để UI automatic có thể phân tích, dựng và duy trì giao diện nhất quán.
+- Mỗi trang tập trung vào nhiệm vụ chính; loại bỏ thành phần dư thừa, nội dung lặp và trang trí không phục vụ thao tác.
+- Cấu trúc thông tin, nhóm chức năng, trạng thái và hành động phải rõ ràng, có thứ bậc thị giác nhất quán.
+- Câu chữ ngắn, dễ hình dung; hướng dẫn xuất hiện ngay tại nơi người dùng cần thao tác.
+- Không buộc người dùng phải hiểu thuật ngữ kỹ thuật mới sử dụng được chức năng.
+
+#### Ngôn ngữ thị giác — Cosmic Black
+Phong cách tổng thể là giao diện công cụ kỹ thuật cao cấp, lấy cảm hứng từ không gian vũ trụ.
+
+Tỷ lệ thị giác định hướng:
+- 85%: đen sâu, đen không gian và xám than làm nền, bề mặt và phân tầng.
+- 15%: ánh xanh lá và vàng ánh kim làm màu nhấn có kiểm soát.
+- Không dùng màu nhấn tràn lan hoặc chỉ để trang trí.
+- Màu sắc phải có ý nghĩa thống nhất giữa các trang và phản ánh đúng vai trò của thành phần hoặc trạng thái.
+- Màu không được là tín hiệu duy nhất: trạng thái quan trọng phải đi kèm chữ, biểu tượng hoặc hình thức nhận biết bổ sung.
+- Ưu tiên tương phản, khả năng đọc, phân cấp nội dung và nhận diện thao tác hơn hiệu ứng thị giác.
+
+#### Ngôn ngữ hiển thị — tiếng Việt bắt buộc
+Toàn bộ nội dung người dùng nhìn thấy phải thuần tiếng Việt, bao gồm:
+- Tên trang, chức năng, tiêu đề, nút, nhãn và mô tả.
+- Hướng dẫn, thông báo, trạng thái, lỗi và hộp xác nhận.
+- Nội dung rỗng, tiến trình, kết quả và phản hồi sau thao tác.
+
+Quy tắc diễn đạt:
+- Ngắn gọn, dễ hiểu, đúng ngữ cảnh và thống nhất thuật ngữ giữa các trang.
+- Ưu tiên cách gọi quen thuộc, mô tả trực tiếp hành động hoặc kết quả.
+- Hướng dẫn đặt ngay cạnh hoặc tại vị trí cần thao tác.
+- Không để chuỗi kỹ thuật, mã lỗi nội bộ hoặc tên API xuất hiện trực tiếp nếu có thể chuyển thành thông báo tiếng Việt rõ nghĩa.
+
+Tiếng Anh được phép sử dụng trong source và backend: API, class, biến, schema, enum, tên package và các định danh kỹ thuật. Ngoại lệ này không áp dụng cho nội dung giao diện hiển thị với người dùng.
+
+#### Hợp đồng áp dụng
+- Quy chuẩn này áp dụng xuyên suốt cả 18 trang, điều hướng, dialog, sheet, thông báo và mọi trạng thái giao diện.
+- Thành phần dùng chung phải tuân thủ cùng hệ màu, ngôn ngữ, phân cấp và cách biểu diễn trạng thái.
+- Khi thiết kế hoặc tái cấu trúc một trang, phải kiểm tra đồng thời tính tinh gọn, khả năng hiểu, khả năng thao tác và tính nhất quán với Cosmic Black.
+- Không hy sinh độ rõ ràng, khả năng tiếp cận hoặc tính chính xác để đổi lấy hiệu ứng thẩm mỹ.
+
 <!-- BOSZ-UIUX-18PAGES:END -->
 
 
