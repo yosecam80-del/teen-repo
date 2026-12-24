@@ -838,3 +838,20 @@ Ràng buộc:
 - File kiến trúc cập nhật: `Anchor.md`; Progress ghi trạng thái và bằng chứng phiên này.
 - File source trong phạm vi: `app/src/main/java/dev/bosz/localfm/FileBrowserUi.kt`, `app/src/main/java/dev/bosz/localfm/PermissionDashboardUi.kt`, `app/src/main/java/dev/bosz/localfm/SearchUi.kt`, `app/src/main/java/dev/bosz/localfm/SearchEngine.kt`, `app/src/main/java/dev/bosz/localfm/FileOps.kt`, `app/src/main/java/dev/bosz/localfm/MediaViewerUi.kt`, `app/src/main/java/dev/bosz/localfm/StorageAnalyzerUi.kt`, `app/src/main/java/dev/bosz/localfm/WebRunnerUi.kt`, `app/src/main/java/dev/bosz/localfm/DocumentStudioUi.kt`, `app/src/main/java/dev/bosz/localfm/MediaStudioUi.kt`, `app/src/main/java/dev/bosz/localfm/WhitelistUi.kt`, `app/src/main/java/dev/bosz/localfm/TransferFailureReporter.kt`, `app/src/main/java/dev/bosz/localfm/AiIndexService.kt`.
 - UI acceptance sau cài đặt: **UNKNOWN**, chờ người vận hành kiểm tra trực tiếp Home, menu ba chấm, Trung tâm chuyển dữ liệu và các trang có chuỗi giao diện được chuẩn hóa.
+
+
+## Home Dashboard + Vietnamese UI normalization — 20261224T174910Z-21364
+
+- Cloud baseline commit: `5066dc234a1503a44d0c684926b3b8cea8195bff`.
+- Local HEAD lúc bắt đầu: `5066dc234a1503a44d0c684926b3b8cea8195bff`.
+- Source mutation: **PASS**, exit `0`.
+- Release build/install: **PASS**, exit `0`.
+- Build session: `20261224T174911Z-21382`.
+- Build log: `/data/data/com.termux/files/home/None/tmp/local-fm/20261224T174910Z-21364/release-install.log`.
+- APK SHA-256: `a99082bec1a846877e60509504c65cc8c45d58b9e828adc6edb2d093a13493c5`.
+- `artifacts/build.sh` SHA-256 trước/sau: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e` / `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Build script có thay đổi: **KHÔNG**.
+- Backup session: `/data/data/com.termux/files/home/None/backup/local-fm/20261224T174910Z-21364`.
+- Phạm vi kiến trúc: gỡ Recent Tasks khỏi Home; mở lịch sử bằng menu ba chấm và tái sử dụng `TransferCenterPanel`/`TransferHistoryStore`.
+- Không thay đổi `FileTransferEngine`, semantics COPY/MOVE/DELETE, SAF, DeepBridge hoặc dependency.
+- Runtime/UI acceptance: **UNKNOWN**, chờ người vận hành kiểm tra trực tiếp.

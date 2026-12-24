@@ -45,17 +45,17 @@ object TransferFailureReporter {
         val stagingFile = File(reportDir, ".${reportFile.name}.part")
 
         val content = buildString {
-            appendLine("LOCAL FM — TRANSFER FAILURE REPORT")
-            appendLine("Time: $stamp")
+            appendLine("LOCAL FM — BÁO CÁO LỖI CHUYỂN TỆP")
+            appendLine("Thời gian: $stamp")
             appendLine("Mode: $mode")
             appendLine("Destination: $destination")
-            appendLine("Success: ${summary.ok}")
+            appendLine("Thành công: ${summary.ok}")
             appendLine("Skipped: ${summary.skipped}")
-            appendLine("Failed: ${summary.fail}")
-            appendLine("Cancelled: ${summary.cancelled}")
+            appendLine("Thất bại: ${summary.fail}")
+            appendLine("Đã hủy: ${summary.cancelled}")
             appendLine("Processed units: ${summary.processedUnits}")
             appendLine("Elapsed ms: ${summary.elapsedMs}")
-            appendLine("First error: ${summary.firstErr}")
+            appendLine("Lỗi đầu tiên: ${summary.firstErr}")
             appendLine()
             appendLine("SOURCE ITEMS")
             items.forEachIndexed { index, item ->
@@ -95,7 +95,7 @@ object TransferFailureReporter {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 clipData = ClipData.newUri(
                     app.contentResolver,
-                    "Local FM transfer report",
+                    "Báo cáo lỗi chuyển tệp Local FM",
                     uri
                 )
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -131,7 +131,7 @@ object TransferFailureReporter {
             if (NotificationManagerCompat.from(app).areNotificationsEnabled()) {
                 val notification = NotificationCompat.Builder(app, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_notify_error)
-                    .setContentTitle("Local FM: chuyển tệp có lỗi")
+                    .setContentTitle("Local FM: chuyển tệp gặp lỗi")
                     .setContentText("${summary.fail} mục lỗi — chạm để chia sẻ báo cáo")
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent)

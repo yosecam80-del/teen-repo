@@ -317,7 +317,7 @@ Search luôn hiện diện ở header để truy cập nhanh. Explorer và Media
 **1. Home Dashboard**
 - Bento tổng quan: vòng dung lượng, cửa sổ kép và Rổ trắng.
 - Bento điều hướng 2×2 gồm đúng LOCAL, TERMUX, DEEP và AI HUB; mỗi vùng chỉ xuất hiện một lần.
-- Lịch sử tác vụ thu gọn mặc định, người dùng chủ động mở để xem tối đa ba tác vụ.
+- Lịch sử tác vụ được mở từ menu ba chấm góc phải; không hiển thị trong nội dung Home.
 - Không đặt lưới danh mục Media hoặc danh sách media gần đây trên Home.
 - Media được truy cập từ tab Media: chọn vùng LOCAL / TERMUX / DEEP, sau đó chọn danh mục tương ứng.
 

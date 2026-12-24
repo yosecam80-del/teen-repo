@@ -334,7 +334,7 @@ fun MediaViewerOverlay(
             val contentUri = session.uriMap[current.path]
             val kindLabel = when (session.kind) {
                 MediaKind.IMAGE -> "Ảnh"
-                MediaKind.VIDEO -> "Video"
+                MediaKind.VIDEO -> "Đoạn phim"
                 MediaKind.AUDIO -> "Âm thanh"
             }
             var mediaMeta by remember(current.path, contentUri) { mutableStateOf("Đang đọc thông số...") }

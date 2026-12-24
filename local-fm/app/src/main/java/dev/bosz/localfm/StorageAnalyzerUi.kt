@@ -706,7 +706,7 @@ fun StorageAnalyzerScreen(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Phạm vi: LOCAL בלבד • không quét TERMUX/DEEP.", color = AzTextSub, fontSize = 10.5.sp)
+                        Text("Phạm vi: chỉ LOCAL • không quét TERMUX/DEEP.", color = AzTextSub, fontSize = 10.5.sp)
                         Text(dupStatus, color = AzTextMain, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
@@ -844,7 +844,7 @@ fun StorageAnalyzerScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Gom gọn thư mục lộn xộn (Dry-Run + Undo)", color = AzTextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Gom gọn thư mục lộn xộn (Chạy thử + Hoàn tác)", color = AzTextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 if (undoAvailable) {
                                     Text(
                                         "↩ Hoàn tác",
@@ -923,7 +923,7 @@ fun StorageAnalyzerScreen(
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("Xem trước (Dry-Run)", color = AzAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("Xem trước (Chạy thử)", color = AzAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                                 val curPlan = reorgPlan
                                 if (curPlan != null && curPlan.moves.isNotEmpty()) {

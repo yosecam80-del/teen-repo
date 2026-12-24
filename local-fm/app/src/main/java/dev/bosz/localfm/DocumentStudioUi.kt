@@ -608,7 +608,7 @@ private object DocIo {
                 }
                 ev = p.next()
             }
-            val title = paras.firstOrNull() ?: "Slide ${idx + 1}"
+            val title = paras.firstOrNull() ?: "Trang trình chiếu ${idx + 1}"
             val body = if (paras.size > 1) paras.drop(1) else emptyList()
             slides.add(SlideData(idx + 1, title, body))
         }
@@ -1495,7 +1495,7 @@ private fun DocxStudioScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         DocStudioHeader(
             title = source.displayName,
-            subtitle = "${blocks.size} đoạn văn bản • Đọc offline",
+            subtitle = "${blocks.size} đoạn văn bản • Đọc ngoại tuyến",
             badge = "DOCX",
             badgeColor = Color(0xFF60A5FA),
             onClose = onClose

@@ -37,8 +37,8 @@ class AiIndexService : Service() {
         val termuxUriStr = intent?.getStringExtra(EXTRA_TERMUX_URI)
         ensureChannel()
         val initNotif = buildNotif(
-            title = "Local FM • AI học nền",
-            text = "Đang chuẩn bị danh sách ảnh & video...",
+            title = "Local FM • AI học trong nền",
+            text = "Đang chuẩn bị danh sách ảnh và đoạn phim...",
             done = 0,
             total = 0,
             indeterminate = true
@@ -68,7 +68,7 @@ class AiIndexService : Service() {
                 }
 
                 // 1. Vung Bo nho may
-                notifyText("Đang gom ảnh/video 3 vùng (Máy + Termux + Vùng sâu)...", 0, 0, true)
+                notifyText("Đang gom ảnh và đoạn phim từ 3 vùng (Máy + Termux + Vùng sâu)...", 0, 0, true)
                 RamFileIndex.ensureLoadedFromDisk(appCtx)
                 if (RamFileIndex.count() == 0) {
                     val latch = java.util.concurrent.CountDownLatch(1)
@@ -108,7 +108,7 @@ class AiIndexService : Service() {
 
                 // 3. Vung sau Android/data + obb (tu kich Termux neu tram dang tat & da co quyen RUN_COMMAND)
                 if (!DeepBridgeClient.currentStatus().connected && DeepBridgeClient.hasTermuxRunPermission(appCtx)) {
-                    notifyText("Đang tự kích trạm Vùng sâu qua Termux...", 0, 0, true)
+                    notifyText("Đang tự khởi động cầu nối Vùng sâu qua Termux...", 0, 0, true)
                     DeepBridgeClient.ensureConnectedViaTermux(appCtx, waitMs = 5000L)
                 }
                 if (DeepBridgeClient.currentStatus().connected) {
@@ -211,7 +211,7 @@ class AiIndexService : Service() {
                         }
                     }
                     if (audioSources.isNotEmpty()) {
-                        notifyText("🎙 Bắt đầu học AI Âm thanh (${audioSources.size} tệp)...", 0, audioSources.size, false)
+                        notifyText("🎙 Bắt đầu lập chỉ mục AI âm thanh (${audioSources.size} tệp)...", 0, audioSources.size, false)
                         AudioAsrIndexer.indexSourcesBlocking(appCtx, audioSources) { d, tot, nm ->
                             if (isBatteryTooLow(appCtx)) {
                                 AudioAsrIndexer.requestStop()
@@ -263,7 +263,7 @@ class AiIndexService : Service() {
     private fun notifyText(text: String, done: Int, total: Int, indeterminate: Boolean) {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         val notif = buildNotif(
-            title = "Local FM • AI Ảnh/Video",
+            title = "Local FM • AI ảnh và đoạn phim",
             text = text,
             done = done,
             total = total,

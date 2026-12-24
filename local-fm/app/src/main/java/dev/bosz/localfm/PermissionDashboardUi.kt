@@ -85,7 +85,7 @@ fun PermissionDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             PermissionStatusCard(
-                title = "LOCAL · All Files Access",
+                title = "LOCAL · Quyền truy cập mọi tệp",
                 status = if (hasStoragePerm) "ĐÃ CẤP" else "CHƯA CẤP",
                 statusColor = if (hasStoragePerm) Color(0xFF34D399) else Color(0xFFF87171),
                 detail = "Quyền truy cập bộ nhớ dùng chung Android. Đây là quyền riêng của Local FM, không thay thế SAF hoặc RUN_COMMAND.",
@@ -94,7 +94,7 @@ fun PermissionDashboardScreen(
             )
 
             PermissionStatusCard(
-                title = "TERMUX · SAF tree",
+                title = "TERMUX · Cây SAF",
                 status = if (safGranted) "ĐÃ CẤP" else "CHƯA CÓ QUYỀN HỢP LỆ",
                 statusColor = if (safGranted) Color(0xFF34D399) else Color(0xFFF87171),
                 detail = if (safGranted)
@@ -141,7 +141,7 @@ fun PermissionDashboardScreen(
                         modifier = Modifier.padding(13.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Text("Nếu Termux chặn RUN_COMMAND", color = FmTheme.c.textMain, fontWeight = FontWeight.SemiBold)
+                        Text("Nếu Termux chặn lệnh RUN_COMMAND", color = FmTheme.c.textMain, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Trong Termux, mở ~/.termux/termux.properties và đặt:\nallow-external-apps = true\nSau đó chạy termux-reload-settings hoặc khởi động lại Termux.",
                             color = FmTheme.c.textSub,

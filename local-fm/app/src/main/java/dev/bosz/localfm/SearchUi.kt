@@ -707,7 +707,7 @@ fun SearchScreen(
                         .padding(horizontal = 9.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "⚙ Model AI",
+                        text = "⚙ Mô hình AI",
                         color = SrAmber,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold

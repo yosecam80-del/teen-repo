@@ -406,7 +406,7 @@ fun WhitelistHomeCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Rổ trắng (Whitelist)",
+                text = "Rổ trắng",
                 color = WlTextMain,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
@@ -428,7 +428,7 @@ fun WhitelistHomeCard(
             }
         }
         Text(
-            text = "Cổng 2 chiều: Gửi Rổ trắng & Hứng tệp QR từ iPhone/PC",
+            text = "Cổng hai chiều: gửi Rổ trắng và nhận tệp qua mã QR từ iPhone/máy tính",
             color = WlTextSub,
             fontSize = 10.sp,
             maxLines = 1,
@@ -793,13 +793,13 @@ fun WhitelistScreen(
                                 .background(FmTheme.c.accentCrimson)
                                 .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Local FM Link", shareUrl))
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Liên kết Local FM", shareUrl))
                                     onStatus("Đã chép link: $shareUrl")
                                 }
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Chép link", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Chép liên kết", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             modifier = Modifier
@@ -824,7 +824,7 @@ fun WhitelistScreen(
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Chia sẻ link", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Chia sẻ liên kết", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             modifier = Modifier
@@ -1067,7 +1067,7 @@ fun WhitelistScreen(
                 }
 
                 Text(
-                    text = "Turbo ĐANG BẬT: giữ sáng màn chống bóp sóng • ống TCP 1 MB • Keep-Alive • đẩy 4–6 làn song song • vá ngày video trực tiếp. Phát Điểm phát sóng 5 GHz + tắt 4G để đạt tốc độ cao nhất (0 MB data).",
+                    text = "Tăng tốc ĐANG BẬT: giữ sáng màn chống bóp sóng • ống TCP 1 MB • Keep-Alive • đẩy 4–6 làn song song • vá ngày video trực tiếp. Phát Điểm phát sóng 5 GHz + tắt 4G để đạt tốc độ cao nhất (0 MB data).",
                     color = WlTextSub,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(horizontal = 4.dp)

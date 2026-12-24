@@ -69,10 +69,10 @@ enum class SearchFilter(val label: String) {
     ALL("Tất cả"),
     DIRS("Thư mục"),
     IMAGES("Ảnh"),
-    VIDEOS("Video"),
+    VIDEOS("Đoạn phim"),
     AUDIO("Âm thanh"),
     DOCS("Tài liệu"),
-    CODE_WEB("Code / Web"),
+    CODE_WEB("Mã nguồn / Web"),
     LARGE_50M("Nặng >50MB"),
     RECENT_7D("7 ngày")
 }

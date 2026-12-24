@@ -279,7 +279,7 @@ fun LocalFmApp(
         if (RecentHomeStore.record(context, item)) {
             recentHomeFiles = RecentHomeStore.load(context)
         } else {
-            statusText = "Không lưu được Recent Files; dữ liệu hiển thị trước đó được giữ nguyên."
+            statusText = "Không lưu được tệp gần đây; dữ liệu đang hiển thị được giữ nguyên."
         }
     }
 
@@ -456,7 +456,7 @@ fun LocalFmApp(
         }
 
         termuxProviderState = "CHECKING"
-        termuxProviderDetail = "Đang kiểm tra DocumentsProvider"
+        termuxProviderDetail = "Đang kiểm tra nhà cung cấp tài liệu"
 
         BgRunner.run({
             runCatching {
@@ -630,7 +630,7 @@ fun LocalFmApp(
                     categoryNotice = null
                     categoryError = error.message
                         ?: "Không thể đọc Media từ ${zone.label}"
-                    statusText = "Media ${zone.label}: ${categoryError}"
+                    statusText = "Đa phương tiện ${zone.label}: ${categoryError}"
                 }
             )
             categoryLoading = false
@@ -1927,6 +1927,17 @@ fun LocalFmApp(
                         )
                         DropdownMenuItem(
                             text = {
+                                Text("📋 Lịch sử tác vụ", color = TextMain, fontSize = 13.sp)
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                showPermissionDashboard = false
+                                showTransferCenter = true
+                                statusText = "Đã mở lịch sử tác vụ"
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
                                 Text("↻ Làm mới", color = TextMain, fontSize = 13.sp)
                             },
                             onClick = {
@@ -2300,8 +2311,6 @@ fun LocalFmApp(
                 ViewMode.HOME -> HomeDashboard(
                     storage = storage,
                     localReady = hasStoragePerm,
-                    recentTasks = transferHistory.take(3),
-                    historyWarning = transferHistoryWarning,
                     termuxStatus = termuxProviderState,
                     termuxDetail = termuxProviderDetail,
                     deepConnected = deepConnected,
@@ -3757,8 +3766,6 @@ private fun PermissionBanner(onRequestPermission: () -> Unit) {
 private fun HomeDashboard(
     storage: StorageReadState,
     localReady: Boolean,
-    recentTasks: List<TransferTaskRecord>,
-    historyWarning: String?,
     termuxStatus: String,
     termuxDetail: String,
     deepConnected: Boolean,
@@ -3776,13 +3783,12 @@ private fun HomeDashboard(
     onOpenAiHub: () -> Unit,
     onOpenArchives: () -> Unit
 ) {
-    var showRecentTasks by remember { mutableStateOf(false) }
     val storageInfo = (storage as? StorageReadState.Ready)?.info
     val storageError = (storage as? StorageReadState.Unavailable)?.reason
     val pct = storageInfo?.ratio?.coerceIn(0f, 1f)?.times(100f)?.toInt()
 
     val termuxStatusLabel = when (termuxStatus) {
-        "CONNECTED" -> "Provider OK"
+        "CONNECTED" -> "Nhà cung cấp hoạt động"
         "CHECKING" -> "Đang kiểm tra"
         "ERROR" -> "Lỗi truy cập"
         else -> "Chưa cấp SAF"
@@ -3970,7 +3976,7 @@ private fun HomeDashboard(
             ) {
                 ZoneStatusTile(
                     title = "DEEP",
-                    status = if (deepConnected) "Bridge OK" else "Chưa bật",
+                    status = if (deepConnected) "Cầu nối hoạt động" else "Chưa bật",
                     detail = if (deepConnected) "Binder khả dụng" else "Kích từ Termux",
                     tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accentGold,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -3987,83 +3993,7 @@ private fun HomeDashboard(
             }
         }
 
-        // LỊCH SỬ TÁC VỤ — giữ nguyên hành vi thu gọn/mở rộng
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { showRecentTasks = !showRecentTasks }
-                .background(CardAlt)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "Lịch sử tác vụ",
-                color = TextMain,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp
-            )
-            Text(
-                if (showRecentTasks) "Ẩn ▲" else "Hiện ▼",
-                color = FmTheme.c.accentGold,
-                fontSize = 10.sp
-            )
-        }
 
-        if (showRecentTasks) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.18f)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Text(
-                    "Recent Tasks",
-                    color = TextMain,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                if (!historyWarning.isNullOrBlank()) {
-                    Text(historyWarning, color = FmTheme.c.accentCrimson, fontSize = 10.sp)
-                }
-                if (recentTasks.isEmpty()) {
-                    Text(
-                        "Chưa có tác vụ chuyển dữ liệu.",
-                        color = TextSub,
-                        fontSize = 11.sp
-                    )
-                } else {
-                    recentTasks.take(3).forEach { task ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    task.title,
-                                    color = TextMain,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    "${task.doneItems}/${task.totalItems} mục • ${task.state.label}",
-                                    color = TextSub,
-                                    fontSize = 9.sp
-                                )
-                            }
-                            Text(
-                                "${task.successCount} ✓  ${task.failedCount} !",
-                                color = TextSub,
-                                fontSize = 9.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

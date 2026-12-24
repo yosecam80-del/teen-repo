@@ -413,7 +413,7 @@ fun MediaStudioDialog(
                         }
 
                         if (!(tab == MediaStudioTab.EDIT_FX && fastCopy)) {
-                            Text("Fade In: ${fadeInSec.toInt()}s  •  Fade Out: ${fadeOutSec.toInt()}s", fontSize = 11.5.sp, color = FmTheme.c.textMain)
+                            Text("Tăng âm dần: ${fadeInSec.toInt()}s  •  Giảm âm dần: ${fadeOutSec.toInt()}s", fontSize = 11.5.sp, color = FmTheme.c.textMain)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Slider(value = fadeInSec, onValueChange = { fadeInSec = it }, valueRange = 0f..10f, modifier = Modifier.weight(1f),
                                     colors = SliderDefaults.colors(thumbColor = FmTheme.c.accentGold, activeTrackColor = FmTheme.c.accent))

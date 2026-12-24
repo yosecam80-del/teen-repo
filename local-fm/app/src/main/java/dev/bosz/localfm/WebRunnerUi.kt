@@ -743,7 +743,7 @@ fun WebRunnerOverlay(
                             orientLock = all[(orientLock.ordinal + 1) % all.size]
                         }
                         WrChip(
-                            label = if (errorCount > 0) "Console ($errorCount lỗi)" else "Console (${consoleLogs.size})",
+                            label = if (errorCount > 0) "Nhật ký ($errorCount lỗi)" else "Nhật ký (${consoleLogs.size})",
                             bg = if (errorCount > 0) Color(0xFF7F1D1D) else if (showConsole) FmTheme.c.selectionBg else WrCard,
                             fg = if (errorCount > 0) Color.White else if (showConsole) WrAccent else WrTextMain
                         ) { showConsole = !showConsole }
