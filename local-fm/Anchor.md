@@ -315,10 +315,11 @@ Search luôn hiện diện ở header để truy cập nhanh. Explorer và Media
 ### 13.3. Nhóm A — Data Management (4 trang)
 
 **1. Home Dashboard**
-- Header ứng dụng và tìm kiếm.
-- Trạng thái ba vùng, dung lượng và tình trạng kết nối.
-- Recent files, recent tasks và hoạt động gần đây.
-- Quick tools và điểm truy cập nhanh tới chức năng chính.
+- Bento tổng quan: vòng dung lượng, cửa sổ kép và Rổ trắng.
+- Bento điều hướng 2×2 gồm đúng LOCAL, TERMUX, DEEP và AI HUB; mỗi vùng chỉ xuất hiện một lần.
+- Lịch sử tác vụ thu gọn mặc định, người dùng chủ động mở để xem tối đa ba tác vụ.
+- Không đặt lưới danh mục Media hoặc danh sách media gần đây trên Home.
+- Media được truy cập từ tab Media: chọn vùng LOCAL / TERMUX / DEEP, sau đó chọn danh mục tương ứng.
 
 **2. LOCAL Explorer**
 - Breadcrumb, tìm kiếm, lọc, sắp xếp và đổi kiểu hiển thị.

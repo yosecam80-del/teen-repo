@@ -777,3 +777,20 @@ Ràng buộc:
 - Runtime injection cho `SharedPreferences.commit() == false` hoặc exception: **UNKNOWN**, chưa có bằng chứng kiểm thử riêng.
 - Queue thực và Retry: **CHƯA TRIỂN KHAI**.
 - Không thay đổi `FileTransferEngine`, `TransferFailureReporter`, semantics COPY/MOVE/DELETE hoặc dependency.
+
+
+## Home Dashboard — Bento consolidation + Media zone entry — 20261224T153947Z-12630
+
+- Phạm vi: tái cấu trúc Home theo nghiệm thu UI Page 1.
+- `FileBrowserUi.kt`: bỏ lưới danh mục khỏi Home; Bento điều hướng 2×2 gồm LOCAL, TERMUX, DEEP, AI HUB; giữ Bento tổng quan và Recent Tasks thu gọn.
+- Media tab: thêm bước chọn vùng LOCAL / TERMUX / DEEP rồi tái sử dụng bộ chọn danh mục và `loadCategory()` hiện có.
+- `Anchor.md`: cập nhật kiến trúc Home và luồng vào Media theo vùng.
+- `FileBrowserUi.kt` SHA-256: `b146815fb95101d5feb5575b015e268e31931f53d9ef795bf1561a812b794777`.
+- `Anchor.md` SHA-256: `1e92a660f8f99d96b0b201e3235263fd3996dfb50c4a57e5cc793bed3d585cdd`.
+- Source mutation: **PASS**.
+- Release build/install: **PASS**, exit `0`.
+- `artifacts/build.sh` SHA-256 trước/sau: `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e` / `b131afda5181f5cacce6ddf18e93f69fc70b4fbf202634c931781bd5766a7d8e`.
+- Build script không được chỉnh sửa trong phạm vi mutation.
+- Engine, SAF, DeepBridge, MediaGrid, dependency và semantics dữ liệu không thuộc phạm vi thay đổi.
+- Backup session: `~/None/backup/local-fm/20261224T153947Z-12630/`.
+- Runtime/UI acceptance sau build: chờ người vận hành kiểm tra trực tiếp.

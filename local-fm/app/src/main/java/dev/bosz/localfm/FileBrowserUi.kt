@@ -156,6 +156,7 @@ fun LocalFmApp(
     var categoryItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
     var activeMediaZone by remember { mutableStateOf(MediaZone.LOCAL) }
     var mediaZonePicker by remember { mutableStateOf<MediaZone?>(null) }
+    var showMediaZoneDialog by remember { mutableStateOf(false) }
     var categoryLoading by remember { mutableStateOf(false) }
     var categoryError by remember { mutableStateOf<String?>(null) }
     var categoryNotice by remember { mutableStateOf<String?>(null) }
@@ -2794,14 +2795,7 @@ fun LocalFmApp(
                                 MainTab.MEDIA -> {
                                     showTransferCenter = false
                                     showPermissionDashboard = false
-                                    if (!mode.isMediaPage()) {
-                                                                                loadCategory(
-                                            activeCategory ?: MediaCategory.IMAGES,
-                                            activeMediaZone,
-                                            termuxTreeUri = termuxTreeUri,
-                                            deepConnected = deepConnected
-                                        )
-                                    }
+                                    if (!mode.isMediaPage()) showMediaZoneDialog = true
                                 }
                                 MainTab.TRANSFER -> {
                                     showPermissionDashboard = false
@@ -3063,6 +3057,42 @@ fun LocalFmApp(
             onDetails = {
                 actionItem = null
                 detailTarget = item
+            }
+        )
+    }
+
+    // Chọn vùng dữ liệu trước khi chọn danh mục Media
+    if (showMediaZoneDialog) {
+        AlertDialog(
+            onDismissRequest = { showMediaZoneDialog = false },
+            containerColor = CardDark,
+            titleContentColor = TextMain,
+            textContentColor = Color(0xFFCBD5E1),
+            title = { Text("Chọn vùng Media") },
+            text = {
+                Column {
+                    listOf(
+                        MediaZone.LOCAL to "LOCAL",
+                        MediaZone.TERMUX to "TERMUX",
+                        MediaZone.DEEP to "DEEP"
+                    ).forEach { (zone, label) ->
+                        TextButton(
+                            onClick = {
+                                showMediaZoneDialog = false
+                                activeMediaZone = zone
+                                mediaZonePicker = zone
+                            }
+                        ) {
+                            Text(label, color = TextMain)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showMediaZoneDialog = false }) {
+                    Text("Đóng", color = TextSub)
+                }
             }
         )
     }
@@ -3750,6 +3780,7 @@ private fun HomeDashboard(
     val storageInfo = (storage as? StorageReadState.Ready)?.info
     val storageError = (storage as? StorageReadState.Unavailable)?.reason
     val pct = storageInfo?.ratio?.coerceIn(0f, 1f)?.times(100f)?.toInt()
+
     val termuxStatusLabel = when (termuxStatus) {
         "CONNECTED" -> "Provider OK"
         "CHECKING" -> "Đang kiểm tra"
@@ -3766,7 +3797,7 @@ private fun HomeDashboard(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        // 1) Khoi Bento bat doi xung: Trai = Vong do dung luong | Phai = 2 cua so MT + Ro trang
+        // BENTO 1 — dung lượng / cửa sổ kép / rổ trắng
         Row(
             modifier = Modifier.fillMaxWidth().height(152.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3782,10 +3813,15 @@ private fun HomeDashboard(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 if (storageInfo != null) {
-                    EmberStorageRing(progress = storageInfo.ratio, size = 84.dp, strokeWidth = 7.5.dp)
+                    EmberStorageRing(
+                        progress = storageInfo.ratio,
+                        size = 84.dp,
+                        strokeWidth = 7.5.dp
+                    )
                 } else {
                     Text("—", color = TextSub, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 }
+
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         if (storageInfo != null) "Đã dùng $pct%" else "Dung lượng chưa khả dụng",
@@ -3833,88 +3869,125 @@ private fun HomeDashboard(
                         .padding(horizontal = 13.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("2 Cửa sổ MT", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
-                        Text("⇄", color = FmTheme.c.accentGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "2 Cửa sổ MT",
+                            color = TextMain,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            "⇄",
+                            color = FmTheme.c.accentGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
                     }
-                    Text("Chia dọc Trái | Phải", color = FmTheme.c.accent, fontSize = 10.5.sp, maxLines = 1)
+                    Text(
+                        "Chia dọc Trái | Phải",
+                        color = FmTheme.c.accent,
+                        fontSize = 10.5.sp,
+                        maxLines = 1
+                    )
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .emberGlassCard(cornerRadius = 16.dp, glowIntensity = if (whitelistCount > 0) 0.36f else 0.18f)
+                        .emberGlassCard(
+                            cornerRadius = 16.dp,
+                            glowIntensity = if (whitelistCount > 0) 0.36f else 0.18f
+                        )
                         .pressSpring(onClick = onOpenWhitelist)
                         .padding(horizontal = 13.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Rổ trắng", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
-                        Text("✦ $whitelistCount", color = FmTheme.c.accentGold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Rổ trắng",
+                            color = TextMain,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            "✦ $whitelistCount",
+                            color = FmTheme.c.accentGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
                     }
                     Text("Két tệp quan trọng", color = TextSub, fontSize = 10.5.sp, maxLines = 1)
                 }
             }
         }
 
-        // 2) Khoi luoi 4x2 danh muc trong 1 the kinh Bento thong nhat
+        // BENTO 2 — đúng bốn vùng/chức năng, không lặp TERMUX hoặc DEEP
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.20f)
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.24f)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                BentoGridCell("Bộ nhớ", "storage", FmTheme.c.accentGold, Modifier.weight(1f), onOpenStorage)
-                BentoGridCell("Tải về", "download", FmTheme.c.accent, Modifier.weight(1f), onOpenDownload)
-                BentoGridCell("Hình ảnh", "images", FmTheme.c.accentGold, Modifier.weight(1f)) { onOpenCategory(MediaCategory.IMAGES, MediaZone.LOCAL) }
+            Row(
+                modifier = Modifier.fillMaxWidth().height(72.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ZoneStatusTile(
+                    title = "LOCAL",
+                    status = if (localReady) "Sẵn sàng" else "Cần quyền",
+                    detail = if (localReady) "All Files Access" else "Chạm để cấp quyền",
+                    tint = if (localReady) FmTheme.c.green else FmTheme.c.accentGold,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = {
+                        if (localReady) onOpenStorage() else onRequestPermission()
+                    }
+                )
+                ZoneStatusTile(
+                    title = "TERMUX",
+                    status = termuxStatusLabel,
+                    detail = termuxDetail,
+                    tint = termuxStatusTint,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = onOpenTermux
+                )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                BentoGridCell("Video", "videos", FmTheme.c.accent, Modifier.weight(1f)) { onOpenCategory(MediaCategory.VIDEOS, MediaZone.LOCAL) }
-                BentoGridCell("Âm thanh", "audio", FmTheme.c.accentGold, Modifier.weight(1f)) { onOpenCategory(MediaCategory.AUDIO, MediaZone.LOCAL) }
-                BentoGridCell("Tài liệu", "docs", FmTheme.c.accent, Modifier.weight(1f)) { onOpenCategory(MediaCategory.DOCS, MediaZone.LOCAL) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                BentoGridCell("APK", "apk", FmTheme.c.accentGold, Modifier.weight(1f)) { onOpenCategory(MediaCategory.APKS, MediaZone.LOCAL) }
-                BentoGridCell("Media Termux", "termux", FmTheme.c.green, Modifier.weight(1f)) { onPickMediaZone(MediaZone.TERMUX) }
-                BentoGridCell("Media Sâu", "deep", FmTheme.c.accent, Modifier.weight(1f)) { onPickMediaZone(MediaZone.DEEP) }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().height(72.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ZoneStatusTile(
+                    title = "DEEP",
+                    status = if (deepConnected) "Bridge OK" else "Chưa bật",
+                    detail = if (deepConnected) "Binder khả dụng" else "Kích từ Termux",
+                    tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accentGold,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = onOpenDeep
+                )
+                ZoneStatusTile(
+                    title = "AI HUB",
+                    status = "Trung tâm AI",
+                    detail = "Mô hình & công cụ",
+                    tint = FmTheme.c.accentCore,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = onOpenAiHub
+                )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().height(64.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            ZoneStatusTile(
-                title = "LOCAL",
-                status = if (localReady) "Sẵn sàng" else "Cần quyền",
-                detail = if (localReady) "All Files Access" else "Chạm để cấp quyền",
-                tint = if (localReady) FmTheme.c.green else FmTheme.c.accentGold,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    if (localReady) onOpenStorage() else onRequestPermission()
-                }
-            )
-            ZoneStatusTile(
-                title = "TERMUX",
-                status = termuxStatusLabel,
-                detail = termuxDetail,
-                tint = termuxStatusTint,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenTermux
-            )
-            ZoneStatusTile(
-                title = "DEEP",
-                status = if (deepConnected) "Bridge OK" else "Chưa bật",
-                detail = if (deepConnected) "Binder khả dụng" else "Kích từ Termux",
-                tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accentGold,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenDeep
-            )
-        }
-
+        // LỊCH SỬ TÁC VỤ — giữ nguyên hành vi thu gọn/mở rộng
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3925,85 +3998,71 @@ private fun HomeDashboard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Lịch sử tác vụ", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-            Text(if (showRecentTasks) "Ẩn ▲" else "Hiện ▼", color = FmTheme.c.accentGold, fontSize = 10.sp)
+            Text(
+                "Lịch sử tác vụ",
+                color = TextMain,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp
+            )
+            Text(
+                if (showRecentTasks) "Ẩn ▲" else "Hiện ▼",
+                color = FmTheme.c.accentGold,
+                fontSize = 10.sp
+            )
         }
+
         if (showRecentTasks) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.18f)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Text("Recent Tasks", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            if (!historyWarning.isNullOrBlank()) {
-                Text(historyWarning, color = FmTheme.c.accentCrimson, fontSize = 10.sp)
-            }
-            if (recentTasks.isEmpty()) {
-                Text("Chưa có tác vụ chuyển dữ liệu.", color = TextSub, fontSize = 11.sp)
-            } else {
-                recentTasks.take(3).forEach { task ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(task.title, color = TextMain, fontSize = 11.sp, maxLines = 1)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .emberGlassCard(cornerRadius = 18.dp, glowIntensity = 0.18f)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Text(
+                    "Recent Tasks",
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                if (!historyWarning.isNullOrBlank()) {
+                    Text(historyWarning, color = FmTheme.c.accentCrimson, fontSize = 10.sp)
+                }
+                if (recentTasks.isEmpty()) {
+                    Text(
+                        "Chưa có tác vụ chuyển dữ liệu.",
+                        color = TextSub,
+                        fontSize = 11.sp
+                    )
+                } else {
+                    recentTasks.take(3).forEach { task ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    task.title,
+                                    color = TextMain,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    "${task.doneItems}/${task.totalItems} mục • ${task.state.label}",
+                                    color = TextSub,
+                                    fontSize = 9.sp
+                                )
+                            }
                             Text(
-                                "${task.doneItems}/${task.totalItems} mục • ${task.state.label}",
+                                "${task.successCount} ✓  ${task.failedCount} !",
                                 color = TextSub,
                                 fontSize = 9.sp
                             )
                         }
-                        Text(
-                            "${task.successCount} ✓  ${task.failedCount} !",
-                            color = TextSub,
-                            fontSize = 9.sp
-                        )
                     }
                 }
             }
-        }
-        }
-
-        // 3) Thanh be noi dang vien thuoc (Floating Pill Dock): Termux | AI Hub | Vung sau
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .emberGlassCard(cornerRadius = 26.dp, glowIntensity = 0.32f)
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BentoDockItem(
-                label = "Termux",
-                glyph = "termux",
-                tint = if (termuxStatus == "CONNECTED") FmTheme.c.green else FmTheme.c.accentGold,
-                highlighted = false,
-                statusDot = termuxStatus == "CONNECTED",
-                modifier = Modifier.weight(1f),
-                onClick = onOpenTermux
-            )
-            BentoDockItem(
-                label = "AI Hub",
-                glyph = "ai",
-                tint = FmTheme.c.accentCore,
-                highlighted = true,
-                statusDot = false,
-                modifier = Modifier.weight(1.15f),
-                onClick = onOpenAiHub
-            )
-            BentoDockItem(
-                label = "Vùng sâu",
-                glyph = "deep",
-                tint = if (deepConnected) FmTheme.c.green else FmTheme.c.accent,
-                highlighted = false,
-                statusDot = deepConnected,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenDeep
-            )
         }
     }
 }
