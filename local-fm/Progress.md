@@ -10,3 +10,14 @@
 - Ngoài phạm vi: giữ nguyên ModeChip AI HUB ở khu vực khác; không sửa MainActivity, dependency hoặc cấu hình build.
 - Build và cài đặt: PASS (exit 0).
 - Nhật ký build: /data/data/com.termux/files/home/None/tmp/local-fm/20261224T193141Z-13604/release-install.log
+
+## Home Dashboard: nghiệm thu UI/UX
+
+- Phạm vi: nghiệm thu thực tế Trang chủ theo checklist 15 tiêu chí.
+- Kết quả: PASS 15/15 theo xác nhận của người dùng.
+- Bố cục: Bento 1 và Bento 2 đúng đặc tả; năm tab tiếng Việt.
+- Chức năng: dung lượng, cửa sổ kép, Rổ trắng, LOCAL, TERMUX, DEEP và Trung tâm AI hoạt động đúng theo nghiệm thu.
+- Điều hướng: lịch sử tác vụ nằm trong menu; không có lưới danh mục Media hoặc Media gần đây trên Home; ngữ cảnh được bảo toàn.
+- Hiển thị: không tràn chữ, chồng lấn hoặc có nút khó thao tác trên màn hình điện thoại.
+- Bằng chứng: checklist nghiệm thu do người dùng trực tiếp kiểm tra và xác nhận; chưa phải kết quả kiểm thử tự động.
+- Trạng thái: hoàn thành nghiệm thu Trang chủ; tiếp tục phạm vi trang chức năng kế tiếp.
