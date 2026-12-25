@@ -56,3 +56,15 @@
 - Bảo toàn: bố cục Bento, chức năng, luồng điều hướng, xử lý dữ liệu và định danh kỹ thuật.
 - Ngoài phạm vi: giữ nguyên ModeChip AI HUB ở khu vực khác; không sửa MainActivity, dependency hoặc cấu hình build.
 - Build và cài đặt ở lần chuẩn hóa: PASS.
+
+
+## Xác nhận nghiệm thu bổ sung — 2026-12-25
+
+- LOCAL Explorer: người dùng gửi lại checklist và xác nhận đạt 14/14 tiêu chí A1–A14.
+- Home Dashboard: người dùng xác nhận đạt 9/9 tiêu chí H1–H9 có thể truy nguyên trong hồ sơ.
+- Ghi chú từng tiêu chí: không có.
+- Tiêu chí Home bổ sung ngoài H1–H9: không có.
+- Ghi chú chung: không có.
+- Phạm vi xác nhận lần này: 14 tiêu chí LOCAL và 9 tiêu chí Home được liệt kê trong checklist phản hồi.
+- Giới hạn bằng chứng Home: checklist nguyên văn 15 tiêu chí gốc vẫn chưa có trong hồ sơ; xác nhận 9/9 lần này không thay thế hoặc suy diễn nội dung 6 tiêu chí chưa truy nguyên.
+- Nguồn bằng chứng: checklist nghiệm thu do người dùng trực tiếp gửi trong phiên làm việc ngày 2026-12-25.
