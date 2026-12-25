@@ -1,35 +1,58 @@
-## LOCAL Explorer: lọc thư mục và điều hướng
-
-- Cập nhật: 20261225
-- Phạm vi: bộ lọc tên trong thư mục hiện tại, breadcrumb điều hướng cấp thư mục và nút làm mới trực tiếp.
-- Trạng thái rỗng: phân biệt thư mục thực sự trống với trường hợp bộ lọc không có kết quả.
-- Bảo toàn: thao tác tệp, quyền LOCAL, cache, sắp xếp, chọn mục, menu ngữ cảnh và mở Media.
-- Ngoài phạm vi: không tìm đệ quy, không thay Unified Search, không sửa FileOps, MainActivity, dependency hoặc build.sh.
-- Build và cài đặt: PASS.
-- Nghiệm thu UI/UX: PASS 14/14; lỗi 0/14; chưa kiểm 0/14.
-- Bằng chứng: checklist do người dùng trực tiếp kiểm tra và xác nhận; toàn bộ 14 tiêu chí đạt, không có ghi chú hoặc lỗi tồn đọng.
-- Trạng thái: hoàn thành nghiệm thu LOCAL Explorer.
-
 # Progress — Local FM
 
-## Trang chủ: chuẩn hóa ngôn ngữ hiển thị
+## LOCAL Explorer: nghiệm thu UI/UX
 
-- Cập nhật: 2026-12-24T19:35:40Z
-- Phạm vi: chuẩn hóa nhãn năm tab điều hướng và nội dung hiển thị trên Home Dashboard.
-- Điều chỉnh: nhãn điều hướng, cửa sổ kép, quyền truy cập LOCAL, trạng thái TERMUX, mô tả cầu nối DEEP và tiêu đề ô Trung tâm AI.
-- Trạng thái TERMUX: dùng thông báo tiếng Việt ổn định; không đưa nội dung ngoại lệ thô của nhà cung cấp lên giao diện.
-- Bảo toàn: bố cục Bento, chức năng, luồng điều hướng, xử lý dữ liệu và định danh kỹ thuật.
-- Ngoài phạm vi: giữ nguyên ModeChip AI HUB ở khu vực khác; không sửa MainActivity, dependency hoặc cấu hình build.
-- Build và cài đặt: PASS (exit 0).
-- Nhật ký build: /data/data/com.termux/files/home/None/tmp/local-fm/20261224T193141Z-13604/release-install.log
+- Phạm vi: duyệt LOCAL, điều hướng thư mục, lọc tên và làm mới danh sách.
+- Kết quả: người dùng trực tiếp kiểm tra và xác nhận đạt toàn bộ 14 tiêu chí dưới đây.
+
+### Checklist nghiệm thu
+
+- A1 — Mở LOCAL Explorer: hiển thị đúng vùng LOCAL, không nhầm TERMUX hoặc DEEP.
+- A2 — Breadcrumb: hiển thị đầy đủ các cấp đường dẫn, không mất tên hoặc tràn giao diện.
+- A3 — Điều hướng breadcrumb: chạm cấp thư mục cha để trở về đúng thư mục.
+- A4 — Điều hướng thư mục con: mở thư mục con và cập nhật breadcrumb tương ứng.
+- A5 — Điều hướng và làm mới: nút lên thư mục cha và nút làm mới hoạt động đúng.
+- A6 — Phạm vi lọc: lọc tên trong thư mục hiện tại, không tìm đệ quy.
+- A7 — Không phân biệt hoa thường: kết quả lọc không phụ thuộc kiểu chữ.
+- A8 — Xóa bộ lọc: xóa từ khóa và khôi phục toàn bộ danh sách.
+- A9 — Trạng thái rỗng: phân biệt thư mục thực sự trống với trường hợp lọc không có kết quả.
+- A10 — Kiểu hiển thị: chuyển danh sách/lưới mà vẫn bảo toàn bộ lọc, nội dung và trạng thái hiển thị.
+- A11 — Thao tác mục: mở tệp/thư mục, chọn mục, menu ngữ cảnh và các thao tác hiện có hoạt động.
+- A12 — Điều khiển bổ trợ: +TM và ⇄ hoạt động, không chồng lấn hoặc làm mất nội dung.
+- A13 — Quyền truy cập: lỗi quyền hoặc không thể truy cập được phản ánh đúng, không giả thành thư mục trống.
+- A14 — Chất lượng thao tác: cuộn, lọc, điều hướng và làm mới mượt; không cắt chữ hoặc chồng lấn.
+
+- Ghi chú nghiệm thu: không có lỗi hoặc ghi chú tồn đọng theo xác nhận của người dùng.
+- Bảo toàn: thao tác tệp, quyền LOCAL, cache, sắp xếp, chọn mục, menu ngữ cảnh và mở Media.
+- Giới hạn chức năng: không tìm đệ quy; không thay Unified Search.
+- Trạng thái: hoàn thành nghiệm thu LOCAL Explorer.
 
 ## Home Dashboard: nghiệm thu UI/UX
 
-- Phạm vi: nghiệm thu thực tế Trang chủ theo checklist 15 tiêu chí.
-- Kết quả: PASS 15/15 theo xác nhận của người dùng.
-- Bố cục: Bento 1 và Bento 2 đúng đặc tả; năm tab tiếng Việt.
-- Chức năng: dung lượng, cửa sổ kép, Rổ trắng, LOCAL, TERMUX, DEEP và Trung tâm AI hoạt động đúng theo nghiệm thu.
-- Điều hướng: lịch sử tác vụ nằm trong menu; không có lưới danh mục Media hoặc Media gần đây trên Home; ngữ cảnh được bảo toàn.
-- Hiển thị: không tràn chữ, chồng lấn hoặc có nút khó thao tác trên màn hình điện thoại.
-- Bằng chứng: checklist nghiệm thu do người dùng trực tiếp kiểm tra và xác nhận; chưa phải kết quả kiểm thử tự động.
-- Trạng thái: hoàn thành nghiệm thu Trang chủ; tiếp tục phạm vi trang chức năng kế tiếp.
+- Phạm vi: nghiệm thu thực tế Trang chủ theo checklist gốc 15 tiêu chí.
+- Kết quả: người dùng xác nhận đạt toàn bộ 15 tiêu chí.
+- Giới hạn hồ sơ: bản checklist nguyên văn 15 mục không có trong sổ hoặc thư mục artifacts hiện hành. Các tiêu chí dưới đây là những nội dung có thể truy nguyên từ đặc tả và ghi nhận nghiệm thu; không đại diện cho bản chép nguyên văn checklist gốc.
+
+### Các tiêu chí có căn cứ trong hồ sơ
+
+- H1 — Bento 1: bố cục tổng quan dung lượng, cửa sổ kép và Rổ trắng đúng đặc tả.
+- H2 — Bento 2: bốn lối vào LOCAL, TERMUX, DEEP và AI HUB theo bố cục 2×2.
+- H3 — Điều hướng chính: thanh điều hướng có đúng năm tab và nhãn tiếng Việt.
+- H4 — Dung lượng: thông tin tổng quan dung lượng được hiển thị trên Trang chủ.
+- H5 — Truy cập nhanh: có lối vào cửa sổ kép và Rổ trắng.
+- H6 — Lịch sử tác vụ: truy cập thông qua menu chức năng.
+- H7 — Giới hạn Media: không hiển thị lưới danh mục Media hoặc danh sách Media gần đây trên Trang chủ.
+- H8 — Bảo toàn ngữ cảnh: điều hướng không làm mất ngữ cảnh cần thiết.
+- H9 — Hiển thị trên điện thoại: không tràn chữ, chồng lấn hoặc có nút khó thao tác.
+
+- Bằng chứng: người dùng trực tiếp kiểm tra và xác nhận checklist gốc đạt; đây không phải kết quả kiểm thử tự động.
+- Trạng thái: hoàn thành nghiệm thu Home Dashboard.
+
+## Home Dashboard: chuẩn hóa ngôn ngữ hiển thị
+
+- Phạm vi: nhãn năm tab điều hướng và nội dung hiển thị trên Home Dashboard.
+- Điều chỉnh: nhãn điều hướng, cửa sổ kép, quyền truy cập LOCAL, trạng thái TERMUX, mô tả cầu nối DEEP và tiêu đề ô Trung tâm AI.
+- Trạng thái TERMUX: thông báo tiếng Việt ổn định; không đưa ngoại lệ thô của nhà cung cấp lên giao diện.
+- Bảo toàn: bố cục Bento, chức năng, luồng điều hướng, xử lý dữ liệu và định danh kỹ thuật.
+- Ngoài phạm vi: giữ nguyên ModeChip AI HUB ở khu vực khác; không sửa MainActivity, dependency hoặc cấu hình build.
+- Build và cài đặt ở lần chuẩn hóa: PASS.
