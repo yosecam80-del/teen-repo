@@ -986,7 +986,8 @@ fun FileGridBody(
     onPinchZoom: (Boolean) -> Unit,
     onOpenDir: (File) -> Unit,
     onOpenMedia: (FileItem) -> Unit,
-    onItemAction: (FileItem) -> Unit
+    onItemAction: (FileItem) -> Unit,
+    emptyMessage: String = "Thư mục trống"
 ) {
     val docOpener = LocalDocOpener.current
     val cols = displayMode.columns.coerceAtLeast(2)
@@ -998,7 +999,7 @@ fun FileGridBody(
             Text(error, color = GridDangerRed, fontSize = 12.sp)
         }
         items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("(Thư mục trống)", color = GridTextSub, fontSize = 12.sp)
+            Text(emptyMessage, color = GridTextSub, fontSize = 12.sp)
         }
         else -> {
             val selection = LocalFileSelection.current

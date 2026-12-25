@@ -4123,6 +4123,30 @@ private fun SinglePaneView(
     onOpenMedia: (FileItem) -> Unit,
     onItemAction: (FileItem) -> Unit
 ) {
+    var filterQuery by remember(pane.dir.path) { mutableStateOf("") }
+    val filteredItems = remember(pane.items, filterQuery) {
+        val query = filterQuery.trim()
+        if (query.isEmpty()) pane.items
+        else pane.items.filter { it.name.contains(query, ignoreCase = true) }
+    }
+    val filteredPane = remember(pane, filteredItems) { pane.copy(items = filteredItems) }
+    val emptyMessage = if (filterQuery.isBlank()) "Thư mục trống" else "Không tìm thấy mục phù hợp"
+
+    val breadcrumb = remember(rootPath, pane.dir.path) {
+        val root = File(rootPath)
+        val result = mutableListOf<Pair<String, File>>()
+        result.add((root.name.ifBlank { "Bộ nhớ" }) to root)
+        val relative = pane.dir.path.removePrefix(rootPath).trim('/')
+        var current = root
+        if (relative.isNotEmpty()) {
+            relative.split('/').filter { it.isNotBlank() }.forEach { segment ->
+                current = File(current, segment)
+                result.add(segment to current)
+            }
+        }
+        result
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4136,8 +4160,8 @@ private fun SinglePaneView(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             SmallBtn("↑") {
-                val p = pane.dir.parentFile
-                if (p != null && pane.dir.path != rootPath && p.canRead()) onNavigate(p)
+                val parent = pane.dir.parentFile
+                if (parent != null && pane.dir.path != rootPath && parent.canRead()) onNavigate(parent)
             }
             val paneDirCount = remember(pane.items) { pane.items.count { it.isDir } }
             val paneFileCount = pane.items.size - paneDirCount
@@ -4154,16 +4178,17 @@ private fun SinglePaneView(
                     text = when {
                         pane.loading -> "Đang đọc LOCAL..."
                         pane.error != null -> "LOCAL • Lỗi truy cập"
-                        else -> "$paneDirCount TM • $paneFileCount tệp • LOCAL"
+                        else -> "$paneDirCount thư mục • $paneFileCount tệp • LOCAL"
                     },
                     color = TextSub,
                     fontSize = 9.5.sp,
                     maxLines = 1
                 )
             }
-            val spCtx = LocalContext.current
+            SmallBtn("↻", onRefresh)
             SmallBtn("+TM", onNewFolder)
             SmallBtn("⇄", onOpenDualHere)
+            val spCtx = LocalContext.current
             SmallBtn("📋") {
                 val cm = spCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("path", pane.dir.path))
@@ -4171,18 +4196,63 @@ private fun SinglePaneView(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            breadcrumb.forEachIndexed { index, entry ->
+                TextButton(
+                    onClick = { if (entry.second.path != pane.dir.path) onNavigate(entry.second) },
+                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = entry.first,
+                        color = if (index == breadcrumb.lastIndex) AccentBlue else TextSub,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+                if (index < breadcrumb.lastIndex) {
+                    Text("›", color = TextSub, fontSize = 12.sp)
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = filterQuery,
+            onValueChange = { filterQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
+            placeholder = { Text("Lọc tên trong thư mục hiện tại", fontSize = 11.sp) },
+            trailingIcon = {
+                if (filterQuery.isNotEmpty()) {
+                    TextButton(
+                        onClick = { filterQuery = "" },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Xóa", fontSize = 11.sp)
+                    }
+                }
+            }
+        )
+
         Box(Modifier.fillMaxWidth().height(1.dp).background(FmTheme.c.surfaceAlt))
 
         if (displayMode == DisplayMode.LIST) {
             FileListBody(
-                pane = pane,
+                pane = filteredPane,
                 compact = false,
                 onOpenDir = onNavigate,
-                onItemAction = onItemAction
+                onItemAction = onItemAction,
+                emptyMessage = emptyMessage
             )
         } else {
             FileGridBody(
-                items = pane.items,
+                items = filteredItems,
                 loading = pane.loading,
                 error = pane.error,
                 displayMode = displayMode,
@@ -4191,7 +4261,8 @@ private fun SinglePaneView(
                 onPinchZoom = onPinchZoom,
                 onOpenDir = onNavigate,
                 onOpenMedia = onOpenMedia,
-                onItemAction = onItemAction
+                onItemAction = onItemAction,
+                emptyMessage = emptyMessage
             )
         }
     }
@@ -4261,7 +4332,8 @@ private fun FileListBody(
     pane: PaneState,
     compact: Boolean,
     onOpenDir: (File) -> Unit,
-    onItemAction: (FileItem) -> Unit
+    onItemAction: (FileItem) -> Unit,
+    emptyMessage: String = "Thư mục trống"
 ) {
     val mediaOpener = LocalMediaOpener.current
     when {
@@ -4272,7 +4344,7 @@ private fun FileListBody(
             Text(pane.error, color = DangerRed, fontSize = 12.sp)
         }
         pane.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("(Thư mục trống)", color = TextSub, fontSize = 12.sp)
+            Text(emptyMessage, color = TextSub, fontSize = 12.sp)
         }
         else -> {
             val dirs = remember(pane.items) { pane.items.filter { it.isDir } }
