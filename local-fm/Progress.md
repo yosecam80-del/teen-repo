@@ -1,11 +1,14 @@
 ## LOCAL Explorer: lọc thư mục và điều hướng
 
-- Cập nhật: 20261224T234534Z-21014
+- Cập nhật: 20261225
 - Phạm vi: bộ lọc tên trong thư mục hiện tại, breadcrumb điều hướng cấp thư mục và nút làm mới trực tiếp.
 - Trạng thái rỗng: phân biệt thư mục thực sự trống với trường hợp bộ lọc không có kết quả.
 - Bảo toàn: thao tác tệp, quyền LOCAL, cache, sắp xếp, chọn mục, menu ngữ cảnh và mở Media.
 - Ngoài phạm vi: không tìm đệ quy, không thay Unified Search, không sửa FileOps, MainActivity, dependency hoặc build.sh.
-- Build và cài đặt: PASS; nghiệm thu UI/UX: chờ người dùng kiểm tra.
+- Build và cài đặt: PASS.
+- Nghiệm thu UI/UX: PASS 14/14; lỗi 0/14; chưa kiểm 0/14.
+- Bằng chứng: checklist do người dùng trực tiếp kiểm tra và xác nhận; toàn bộ 14 tiêu chí đạt, không có ghi chú hoặc lỗi tồn đọng.
+- Trạng thái: hoàn thành nghiệm thu LOCAL Explorer.
 
 # Progress — Local FM
 
