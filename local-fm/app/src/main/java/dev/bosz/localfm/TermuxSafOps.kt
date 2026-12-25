@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -644,6 +645,7 @@ fun TermuxSafBrowser(
     var items by remember(treeUri) { mutableStateOf<List<SafItem>>(emptyList()) }
     var loading by remember(treeUri) { mutableStateOf(false) }
     var error by remember(treeUri) { mutableStateOf<String?>(null) }
+    var filterQuery by remember(treeUri) { mutableStateOf("") }
 
     var actionItem by remember { mutableStateOf<SafItem?>(null) }
     var renameTarget by remember { mutableStateOf<SafItem?>(null) }
@@ -658,6 +660,11 @@ fun TermuxSafBrowser(
 
     var lastLoadedDocId by remember(treeUri) { mutableStateOf<String?>(null) }
     val curNode = stack.lastOrNull()
+    val visibleItems = remember(items, filterQuery) {
+        val query = filterQuery.trim()
+        if (query.isEmpty()) items
+        else items.filter { it.name.contains(query, ignoreCase = true) }
+    }
 
     fun reload(silent: Boolean = false) {
         val u = treeUri ?: return
@@ -701,7 +708,7 @@ fun TermuxSafBrowser(
     }
 
     fun selectAllSaf() {
-        val allIds = items.map { it.docId }.toSet()
+        val allIds = visibleItems.map { it.docId }.toSet()
         safRangeAnchors = emptyList()
         selectedDocIds = if (allIds.isNotEmpty() && selectedDocIds.containsAll(allIds)) {
             emptySet()
@@ -711,14 +718,14 @@ fun TermuxSafBrowser(
     }
 
     fun selectRangeSaf() {
-        val indexById = HashMap<String, Int>(items.size * 2)
-        items.forEachIndexed { idx, it -> indexById[it.docId] = idx }
+        val indexById = HashMap<String, Int>(visibleItems.size * 2)
+        visibleItems.forEachIndexed { idx, it -> indexById[it.docId] = idx }
         val anchorIndices = safRangeAnchors.mapNotNull { indexById[it] }
         if (anchorIndices.size >= 2) {
             val pair = anchorIndices.takeLast(2)
             val lo = minOf(pair[0], pair[1])
             val hi = maxOf(pair[0], pair[1])
-            selectedDocIds = selectedDocIds + items.subList(lo, hi + 1).map { it.docId }
+            selectedDocIds = selectedDocIds + visibleItems.subList(lo, hi + 1).map { it.docId }
             safRangeAnchors = emptyList()
             onStatus("Đã chốt đoạn (${hi - lo + 1} mục) — tick đầu/cuối mới để chọn thêm đoạn")
         }
@@ -743,6 +750,7 @@ fun TermuxSafBrowser(
     LaunchedEffect(treeUri, curNode?.docId, showHidden, sortOrder) {
         selectedDocIds = emptySet()
         safRangeAnchors = emptyList()
+        filterQuery = ""
         if (treeUri != null && curNode != null) reload()
     }
 
@@ -821,18 +829,28 @@ fun TermuxSafBrowser(
                     if (stack.size > 1) stack = stack.dropLast(1) else onBackHome()
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (stack.isEmpty()) "Termux ~/" else stack.joinToString("/") { it.name },
-                        color = SafTextMain,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        stack.forEachIndexed { index, node ->
+                            if (index > 0) {
+                                Text("›", color = SafTextSub, fontSize = 12.sp)
+                            }
+                            Text(
+                                text = node.name,
+                                color = if (index == stack.lastIndex) SafTextMain else SafAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.clickable { stack = stack.take(index + 1) }
+                            )
+                        }
+                    }
                     val safDirsCount = remember(items) { items.count { it.isDir } }
                     val safFilesCount = items.size - safDirsCount
                     Text(
-                        text = if (treeUri != null) "$safDirsCount TM • $safFilesCount tệp • SAF" else "Chưa kết nối",
+                        text = if (treeUri != null) "$safDirsCount thư mục • $safFilesCount tệp • SAF" else "Chưa kết nối",
                         color = SafAccent,
                         fontSize = 10.sp
                     )
@@ -840,7 +858,9 @@ fun TermuxSafBrowser(
             }
             if (treeUri != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SafSmallBtn("↻") { reload() }
                     SafSmallBtn("+TM") { showNewFolder = true }
+                    SafSmallBtn("Nhập") { showImportPicker = true }
                     SafSmallBtn("⇄") { onOpenDual() }
                     SafSmallBtn("📋") {
                         val rawP = (if (stack.isEmpty()) "Termux ~/" else stack.joinToString("/") { it.name }).toString()
@@ -854,6 +874,17 @@ fun TermuxSafBrowser(
         }
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(FmTheme.c.surfaceAlt))
+
+        if (treeUri != null) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Lọc tên trong thư mục này") },
+                placeholder = { Text("Nhập tên tệp hoặc thư mục") }
+            )
+        }
 
         if (treeUri != null && selectedDocIds.isNotEmpty()) {
             val selectedItems = items.filter { it.docId in selectedDocIds }
@@ -989,9 +1020,12 @@ fun TermuxSafBrowser(
                 items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("(Thư mục trống)", color = SafTextSub, fontSize = 13.sp)
                 }
+                visibleItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Không có mục khớp với từ khóa lọc", color = SafTextSub, fontSize = 13.sp)
+                }
                 displayMode == DisplayMode.LIST -> {
-                    val safDirs = remember(items) { items.filter { it.isDir } }
-                    val safFiles = remember(items) { items.filter { !it.isDir } }
+                    val safDirs = remember(visibleItems) { visibleItems.filter { it.isDir } }
+                    val safFiles = remember(visibleItems) { visibleItems.filter { !it.isDir } }
                     var showSafDirs by remember(curNode?.docId) { mutableStateOf(true) }
                     var showSafFiles by remember(curNode?.docId) { mutableStateOf(true) }
                     LazyColumn(
@@ -1140,9 +1174,9 @@ fun TermuxSafBrowser(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(items, key = { it.docId }) { item ->
-                            val topRecentSaf = remember(items, sortOrder) {
-                                if (sortOrder == SortOrder.NEWEST) items.sortedByDescending { it.lastModified }.take(5).map { it.docId }
+                        items(visibleItems, key = { it.docId }) { item ->
+                            val topRecentSaf = remember(visibleItems, sortOrder) {
+                                if (sortOrder == SortOrder.NEWEST) visibleItems.sortedByDescending { it.lastModified }.take(5).map { it.docId }
                                 else emptyList()
                             }
                             val isSelected = item.docId in selectedDocIds
