@@ -68,3 +68,11 @@
 - Phạm vi xác nhận lần này: 14 tiêu chí LOCAL và 9 tiêu chí Home được liệt kê trong checklist phản hồi.
 - Giới hạn bằng chứng Home: checklist nguyên văn 15 tiêu chí gốc vẫn chưa có trong hồ sơ; xác nhận 9/9 lần này không thay thế hoặc suy diễn nội dung 6 tiêu chí chưa truy nguyên.
 - Nguồn bằng chứng: checklist nghiệm thu do người dùng trực tiếp gửi trong phiên làm việc ngày 2026-12-25.
+
+## TERMUX Explorer: nghiệm thu UI/UX
+
+- Phạm vi: duyệt dữ liệu TERMUX qua SAF, điều hướng breadcrumb, lọc tên, làm mới danh sách và nhập dữ liệu từ bộ nhớ máy.
+- Kết quả: người dùng trực tiếp kiểm tra và xác nhận đạt toàn bộ 10/10 tiêu chí nghiệm thu.
+- Trạng thái quyền và kết nối: được kiểm tra trong quá trình nghiệm thu.
+- Ghi chú tồn đọng: không có theo xác nhận của người dùng.
+- Trạng thái: hoàn thành nghiệm thu TERMUX Explorer.
