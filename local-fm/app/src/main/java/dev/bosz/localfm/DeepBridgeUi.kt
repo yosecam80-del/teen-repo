@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -165,6 +166,11 @@ fun DeepStorageBrowser(
     var lastLoadedPath by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var nameFilter by remember { mutableStateOf("") }
+    val visibleItems = remember(items, nameFilter) {
+        val query = nameFilter.trim()
+        if (query.isEmpty()) items else items.filter { it.name.contains(query, ignoreCase = true) }
+    }
 
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var deepRangeAnchors by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -213,6 +219,8 @@ fun DeepStorageBrowser(
                     },
                     onFailure = {
                         error = it.message ?: "Lỗi đọc vùng sâu"
+                        items = emptyList()
+                        lastLoadedPath = null
                         bridgeStatus = DeepBridgeClient.refreshStatus()
                     }
                 )
@@ -223,11 +231,12 @@ fun DeepStorageBrowser(
     fun openDeepItem(item: DeepItem) {
         if (item.isDir) {
             curPath = item.path
+            nameFilter = ""
             return
         }
         val kind = FileOps.mediaKindOf(java.io.File(item.name))
         if (kind != null) {
-            val sameKind = items.filter { !it.isDir && FileOps.mediaKindOf(java.io.File(it.name)) == kind }
+            val sameKind = visibleItems.filter { !it.isDir && FileOps.mediaKindOf(java.io.File(it.name)) == kind }
             val uriMap = HashMap<String, android.net.Uri>(sameKind.size)
             val fileItems = sameKind.map { d ->
                 val f = java.io.File(d.path)
@@ -254,20 +263,20 @@ fun DeepStorageBrowser(
     }
 
     fun selectAll() {
-        val all = items.map { it.path }.toSet()
+        val all = visibleItems.map { it.path }.toSet()
         deepRangeAnchors = emptyList()
         selectedPaths = if (all.isNotEmpty() && selectedPaths.containsAll(all)) emptySet() else all
     }
 
     fun selectRange() {
-        val indexByPath = HashMap<String, Int>(items.size * 2)
-        items.forEachIndexed { idx, it -> indexByPath[it.path] = idx }
+        val indexByPath = HashMap<String, Int>(visibleItems.size * 2)
+        visibleItems.forEachIndexed { idx, it -> indexByPath[it.path] = idx }
         val anchorIndices = deepRangeAnchors.mapNotNull { indexByPath[it] }
         if (anchorIndices.size >= 2) {
             val pair = anchorIndices.takeLast(2)
             val lo = minOf(pair[0], pair[1])
             val hi = maxOf(pair[0], pair[1])
-            selectedPaths = selectedPaths + items.subList(lo, hi + 1).map { it.path }
+            selectedPaths = selectedPaths + visibleItems.subList(lo, hi + 1).map { it.path }
             deepRangeAnchors = emptyList()
             onStatus("Đã chốt đoạn (${hi - lo + 1} mục) — tick đầu/cuối mới để chọn thêm đoạn")
         }
@@ -354,6 +363,17 @@ fun DeepStorageBrowser(
     val dirCount = remember(items) { items.count { it.isDir } }
     val fileCount = items.size - dirCount
     val shortPath = curPath.removePrefix(DeepBridgeProto.EXT_ROOT + "/")
+    val breadcrumbParts = remember(curPath, rootPath) {
+        buildList {
+            val rootLabel = if (rootPath == DeepBridgeProto.DEEP_DATA) "Android/data" else "Android/obb"
+            add(rootPath to rootLabel)
+            var accumulated = rootPath
+            curPath.removePrefix(rootPath).split('/').filter { it.isNotBlank() }.forEach { part ->
+                accumulated += "/$part"
+                add(accumulated to part)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -445,6 +465,8 @@ fun DeepStorageBrowser(
                 Text(
                     text = if (autoStarting) {
                         "Đang gọi Termux tự kích trạm vùng sâu ngầm (vui lòng đợi 2–4 giây)..."
+                    } else if (!DeepBridgeClient.hasTermuxRunPermission(context)) {
+                        "Chưa cấp quyền RUN_COMMAND. Cấp quyền cho Local FM trong Quyền và kết nối để tự kích cầu nối."
                     } else {
                         "Bấm nút Tự kích trạm bên dưới để Local FM tự gọi Termux chạy ngầm (không cần copy-paste):"
                     },
@@ -524,6 +546,7 @@ fun DeepStorageBrowser(
                     .clickable {
                         rootPath = DeepBridgeProto.DEEP_DATA
                         curPath = DeepBridgeProto.DEEP_DATA
+                        nameFilter = ""
                     }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
@@ -541,6 +564,7 @@ fun DeepStorageBrowser(
                     .clickable {
                         rootPath = DeepBridgeProto.DEEP_OBB
                         curPath = DeepBridgeProto.DEEP_OBB
+                        nameFilter = ""
                     }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
@@ -563,26 +587,36 @@ fun DeepStorageBrowser(
                 if (curPath != rootPath) {
                     val parent = File(curPath).parent ?: rootPath
                     curPath = if (parent.startsWith(rootPath)) parent else rootPath
+                    nameFilter = ""
                 } else {
                     onBackHome()
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = shortPath,
-                    color = DeepTextMain,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$dirCount TM • $fileCount tệp",
-                    color = DeepTextSub,
-                    fontSize = 9.sp,
-                    maxLines = 1
-                )
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                breadcrumbParts.forEachIndexed { index, part ->
+                    if (index > 0) Text("›", color = DeepTextSub, fontSize = 12.sp)
+                    Text(
+                        text = part.second,
+                        color = if (part.first == curPath) DeepAccent else DeepTextMain,
+                        fontSize = 11.sp,
+                        fontWeight = if (part.first == curPath) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable {
+                                if (part.first != curPath) {
+                                    curPath = part.first
+                                    nameFilter = ""
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 3.dp)
+                    )
+                }
             }
+            DeepSmallBtn("↻") { reload() }
             DeepSmallBtn("+TM") { showNewFolder = true }
             DeepSmallBtn("⇄") { onOpenDual() }
             DeepSmallBtn("📋") {
@@ -591,6 +625,23 @@ fun DeepStorageBrowser(
                 android.widget.Toast.makeText(context, "Đã chép: ${shortPath}", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
+        Text(
+            text = if (nameFilter.isBlank()) "$dirCount TM • $fileCount tệp" else "${visibleItems.size}/${items.size} mục khớp",
+            color = DeepTextSub,
+            fontSize = 9.sp,
+            maxLines = 1
+        )
+        OutlinedTextField(
+            value = nameFilter,
+            onValueChange = {
+                nameFilter = it
+                selectedPaths = emptySet()
+                deepRangeAnchors = emptyList()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text("Lọc tên trong thư mục hiện tại") }
+        )
 
         // Thanh chon nhieu + chon nhieu doan
         if (selectedPaths.isNotEmpty()) {
@@ -688,10 +739,6 @@ fun DeepStorageBrowser(
             }
         }
 
-        if (error != null) {
-            Text(error!!, color = DeepDanger, fontSize = 11.sp)
-        }
-
         val pinchMod = Modifier.pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
@@ -716,13 +763,27 @@ fun DeepStorageBrowser(
         Box(modifier = Modifier.weight(1f).fillMaxWidth().then(pinchMod)) {
             when {
                 loading -> Text("Đang đọc vùng sâu...", color = DeepTextSub, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
-                items.isEmpty() -> Text("Thư mục trống.", color = DeepTextSub, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                error != null -> Column(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text("Không thể đọc thư mục vùng sâu", color = DeepDanger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(error ?: "Lỗi không xác định", color = DeepTextSub, fontSize = 11.sp)
+                    DeepSmallBtn("Thử lại") { reload() }
+                }
+                visibleItems.isEmpty() && nameFilter.isNotBlank() -> Text(
+                    "Không có mục khớp với tên lọc.",
+                    color = DeepTextSub,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(8.dp)
+                )
+                visibleItems.isEmpty() -> Text("Thư mục trống.", color = DeepTextSub, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
                 displayMode == DisplayMode.LIST -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(items, key = { it.path }) { item ->
+                        items(visibleItems, key = { it.path }) { item ->
                             val topRecentDeep = remember(items, sortOrder) {
                                 if (sortOrder == SortOrder.NEWEST) items.sortedByDescending { it.lastModified }.take(5).map { it.path }
                                 else emptyList()
@@ -825,7 +886,7 @@ fun DeepStorageBrowser(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(items, key = { it.path }) { item ->
+                        items(visibleItems, key = { it.path }) { item ->
                             val topRecentDeep = remember(items, sortOrder) {
                                 if (sortOrder == SortOrder.NEWEST) items.sortedByDescending { it.lastModified }.take(5).map { it.path }
                                 else emptyList()
