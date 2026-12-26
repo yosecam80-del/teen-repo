@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Collections
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -99,6 +101,14 @@ private data class FolderAlbum(
     val items: List<FileItem>,
     val coverItem: FileItem?
 )
+
+private data class MediaTimeGroup(
+    val key: String,
+    val label: String,
+    val items: List<FileItem>
+) {
+    val coverItem: FileItem? get() = items.firstOrNull()
+}
 
 internal object VideoThumbCache {
     private const val DISK_MAX_BYTES = 32L * 1024L * 1024L
@@ -1203,8 +1213,59 @@ fun CategoryAlbumView(
         if (selectedFolder == null) null else albums.firstOrNull { it.folderPath == selectedFolder }
     }
     val isMediaCategory = (category == MediaCategory.IMAGES || category == MediaCategory.VIDEOS)
-    val top5Paths = remember(activeAlbum, items) {
-        (activeAlbum?.items ?: items)
+
+    val canGroupByTime = zone == MediaZone.LOCAL &&
+        (category == MediaCategory.IMAGES ||
+            category == MediaCategory.VIDEOS ||
+            category == MediaCategory.AUDIO)
+
+    var groupByTime by remember(category, zone) { mutableStateOf(false) }
+    var selectedTimeKey by remember(category, zone) {
+        mutableStateOf<String?>(null)
+    }
+
+    val timeGroups = remember(items, canGroupByTime) {
+        if (!canGroupByTime) {
+            emptyList()
+        } else {
+            val keyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+            val labelFormat = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("vi", "VN"))
+
+            items.asSequence()
+                .filter { !it.isDir }
+                .groupBy { item ->
+                    if (item.lastModified > 0L) {
+                        keyFormat.format(Date(item.lastModified))
+                    } else {
+                        "0000-00-00"
+                    }
+                }
+                .map { (key, groupedItems) ->
+                    val ordered = groupedItems.sortedByDescending { it.lastModified }
+                    MediaTimeGroup(
+                        key = key,
+                        label = if (key == "0000-00-00") {
+                            "Chưa rõ ngày sửa"
+                        } else {
+                            labelFormat.format(Date(ordered.first().lastModified))
+                        },
+                        items = ordered
+                    )
+                }
+                .sortedByDescending { it.key }
+        }
+    }
+
+    val activeTimeGroup = remember(timeGroups, selectedTimeKey) {
+        timeGroups.firstOrNull { it.key == selectedTimeKey }
+    }
+    val rootCountLabel = if (groupByTime) {
+        "${timeGroups.size} ngày"
+    } else {
+        "${albums.size} thư mục"
+    }
+    val top5Paths = remember(activeAlbum, activeTimeGroup, items) {
+        (activeAlbum?.items ?: activeTimeGroup?.items ?: items)
             .sortedByDescending { it.lastModified }
             .take(5)
             .map { it.path }
@@ -1231,14 +1292,21 @@ fun CategoryAlbumView(
                 modifier = Modifier.weight(1f)
             ) {
                 GridSmallBtn("←") {
-                    if (activeAlbum != null) onClearFolder() else onBackHome()
+                    when {
+                        activeAlbum != null -> onClearFolder()
+                        selectedTimeKey != null -> selectedTimeKey = null
+                        else -> onBackHome()
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (activeAlbum != null) {
-                            "${activeAlbum.folderName} (${activeAlbum.items.size})"
-                        } else {
-                            "${category.label} (${albums.size} TM • ${items.size} tệp)"
+                        text = when {
+                            activeAlbum != null ->
+                                "${activeAlbum.folderName} (${activeAlbum.items.size})"
+                            activeTimeGroup != null ->
+                                "${activeTimeGroup.label} (${activeTimeGroup.items.size} tệp)"
+                            else ->
+                                "${category.label} ($rootCountLabel • ${items.size} tệp)"
                         },
                         color = GridTextMain,
                         fontWeight = FontWeight.Bold,
@@ -1254,13 +1322,44 @@ fun CategoryAlbumView(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    } else if (activeTimeGroup != null) {
+                        Text(
+                            text = "Nhóm theo ngày sửa",
+                            color = GridAccentBlue,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
-
+            if (canGroupByTime) {
+                GridSmallBtn("Làm mới") { onRefresh() }
+            }
         }
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(FmTheme.c.surfaceAlt))
+
+        if (canGroupByTime && activeAlbum == null && selectedTimeKey == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GridSmallBtn(
+                    if (groupByTime) "Thư mục" else "Thư mục ✓"
+                ) {
+                    groupByTime = false
+                    selectedTimeKey = null
+                }
+                GridSmallBtn(
+                    if (groupByTime) "Ngày sửa ✓" else "Ngày sửa"
+                ) {
+                    groupByTime = true
+                    selectedTimeKey = null
+                }
+            }
+        }
 
         if (notice != null && items.isNotEmpty()) {
             Text(
@@ -1272,7 +1371,7 @@ fun CategoryAlbumView(
             )
         }
 
-        if (activeAlbum == null && items.any { !it.isDir }) {
+        if (activeAlbum == null && selectedTimeKey == null && !groupByTime && items.any { !it.isDir }) {
             val newestItems = remember(items) {
                 items.asSequence()
                     .filter { !it.isDir }
@@ -1328,7 +1427,7 @@ fun CategoryAlbumView(
             }
         }
 
-        if (activeAlbum == null && recentMedia.isNotEmpty()) {
+        if (activeAlbum == null && selectedTimeKey == null && !groupByTime && recentMedia.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1392,8 +1491,166 @@ fun CategoryAlbumView(
                     fontSize = 13.sp
                 )
             }
+            // Cấp thời gian: nhóm tệp LOCAL theo ngày sửa
+            activeAlbum == null && groupByTime && selectedTimeKey == null -> {
+                if (timeGroups.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Không có tệp để phân loại theo ngày sửa.",
+                            color = GridTextSub,
+                            fontSize = 13.sp
+                        )
+                    }
+                } else if (displayMode == DisplayMode.LIST) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(timeGroups, key = { it.key }) { group ->
+                            val cover = group.coverItem
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(GridTileBg)
+                                    .clickable { selectedTimeKey = group.key }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                if (isMediaCategory && cover != null) {
+                                    MediaThumbBox(
+                                        item = cover,
+                                        modifier = Modifier.size(42.dp),
+                                        badgeFontSp = 9
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(FmTheme.c.bg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "♫",
+                                            color = FmTheme.c.accentGold,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        group.label,
+                                        color = GridTextMain,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "Ngày sửa • ${group.items.size} tệp",
+                                        color = GridTextSub,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    "MỞ ›",
+                                    color = GridAccentBlue,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val cols = displayMode.columns.coerceAtLeast(2)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(cols),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .gridPinchZoom(enabled = true, onPinchZoom = onPinchZoom),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        items(timeGroups, key = { it.key }) { group ->
+                            val cover = group.coverItem
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(GridTileBg)
+                                    .clickable { selectedTimeKey = group.key }
+                                    .padding(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                ) {
+                                    if (isMediaCategory && cover != null) {
+                                        MediaThumbBox(
+                                            item = cover,
+                                            modifier = Modifier.fillMaxSize(),
+                                            badgeFontSp = if (cols >= 4) 10 else 12
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(FmTheme.c.bg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "♫",
+                                                color = FmTheme.c.accentGold,
+                                                fontSize = 25.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(5.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xCC0F172A))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            "${group.items.size}",
+                                            color = GridAccentBlue,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Text(
+                                    group.label,
+                                    color = GridTextMain,
+                                    fontSize = if (cols >= 4) 9.sp else 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${group.items.size} tệp",
+                                    color = GridTextSub,
+                                    fontSize = if (cols >= 4) 8.sp else 9.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Cấp 1: Danh sách thư mục chứa (ở chế độ Liệt kê gom gọn theo thư mục gốc, hỗ trợ nhấn giữ chọn nhiều)
-            activeAlbum == null -> {
+            activeAlbum == null && selectedTimeKey == null -> {
                 val selection = LocalFileSelection.current
                 val selecting = selection.selectedPaths.isNotEmpty()
                 fun albumAsDirItem(folderPath: String, folderName: String): FileItem {
@@ -1777,8 +2034,23 @@ fun CategoryAlbumView(
                 }
             }
             // Cấp 2: Các tệp bên trong thư mục đã chọn
+            selectedTimeKey != null && activeTimeGroup == null -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Nhóm ngày sửa không còn dữ liệu.",
+                            color = GridTextSub,
+                            fontSize = 12.sp
+                        )
+                        GridSmallBtn("Quay lại") { selectedTimeKey = null }
+                    }
+                }
+            }
             else -> {
-                val folderFiles = activeAlbum.items
+                val folderFiles = activeAlbum?.items ?: activeTimeGroup?.items.orEmpty()
                 if (displayMode == DisplayMode.LIST) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
