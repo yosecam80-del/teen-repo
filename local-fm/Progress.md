@@ -151,3 +151,12 @@
 - Build Release và cài đặt: PASS theo `artifacts/build.sh release --install`.
 - Kiểm thử giao diện và thao tác thực tế: chờ người dùng nghiệm thu.
 - File nguồn chạm: `StorageAnalyzerEngine.kt`, `FileBrowserUi.kt`, `MediaGridUi.kt`.
+
+## Unified Search — nhóm kết quả theo nguồn
+
+- Kết quả tìm kiếm được nhóm theo nguồn dữ liệu bằng một mô hình trình bày dùng chung cho chế độ lưới và danh sách.
+- Mỗi nhóm hiển thị tên vùng và số kết quả; định danh từng kết quả, chọn nhiều, mở mục và sắp xếp được giữ nguyên.
+- Phạm vi thay đổi: `SearchUi.kt`; không thay đổi scanner, thuật toán tìm kiếm, OCR, ASR, Semantic Search, quyền hoặc cơ chế truy cập ba vùng.
+- Build Release và cài đặt: PASS theo `artifacts/build.sh release --install`.
+- Kiểm thử giao diện và điều hướng thực tế: chờ người dùng nghiệm thu.
+- Phiên thực thi: `20261226T132358Z-11477`.

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
@@ -144,6 +145,12 @@ fun SearchScreen(
             SortOrder.SIZE_DESC -> hits.sortedWith(compareByDescending<SearchHit> { it.isDir }.thenByDescending { it.size })
             SortOrder.SIZE_ASC -> hits.sortedWith(compareByDescending<SearchHit> { it.isDir }.thenBy { it.size })
         }
+    }
+
+    val groupedHits = remember(displayedHits) {
+        displayedHits.groupBy { it.zoneShort }
+            .toSortedMap(compareBy<String> { it.lowercase() })
+            .entries.toList()
     }
 
     // Dong ho song dem lien tuc tung giay (gio/phut/giay + nhip hoc xong cong them)
@@ -905,7 +912,14 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    gridItems(displayedHits, key = { it.key }) { hit ->
+                    groupedHits.forEach { (zone, zoneHits) ->
+                        item(
+                            span = { GridItemSpan(maxLineSpan) },
+                            key = "source-group:$zone"
+                        ) {
+                            SearchSourceHeader(zone, zoneHits.size)
+                        }
+                        gridItems(zoneHits, key = { it.key }) { hit ->
                         val isSelected = hit.key in selectedKeys
                         Column(
                             modifier = Modifier
@@ -976,13 +990,18 @@ fun SearchScreen(
                             )
                         }
                     }
+                    }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    items(displayedHits, key = { it.key }) { hit ->
+                    groupedHits.forEach { (zone, zoneHits) ->
+                        item(key = "source-group:$zone") {
+                            SearchSourceHeader(zone, zoneHits.size)
+                        }
+                        items(zoneHits, key = { it.key }) { hit ->
                         val isSelected = hit.key in selectedKeys
                         Row(
                             modifier = Modifier
@@ -1058,8 +1077,39 @@ fun SearchScreen(
                             }
                         }
                     }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchSourceHeader(zone: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 7.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(
+            text = zone,
+            color = SrAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(FmTheme.c.surfaceAlt)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = "$count kết quả",
+                color = SrTextSub,
+                fontSize = 9.sp
+            )
         }
     }
 }
