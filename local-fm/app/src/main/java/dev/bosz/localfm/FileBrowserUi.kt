@@ -554,7 +554,15 @@ fun LocalFmApp(
             runCatching {
                 when (zone) {
                     MediaZone.LOCAL -> {
-                        FileOps.scanCategory(context, root, cat, sortOrder, showHidden) to null
+                        val scan = FileOps.scanCategory(
+                            context = context,
+                            root = root,
+                            category = cat,
+                            sortOrder = sortOrder,
+                            showHidden = showHidden,
+                            shouldStop = { catSeq.get() != token }
+                        )
+                        scan.entries to formatNotice(scan.progress)
                     }
 
                     MediaZone.TERMUX -> {

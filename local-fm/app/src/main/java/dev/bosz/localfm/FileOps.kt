@@ -269,8 +269,13 @@ object FileOps {
         ".thumbnails", ".\$recycle_bin\$", "__pycache__", ".npm", ".cargo", ".rustup"
     )
 
+    private data class HiddenCategorySnapshot(
+        val buckets: Map<MediaCategory, List<FileItem>>,
+        val progress: MediaScanProgress
+    )
+
     @Volatile
-    private var hiddenAllCache: Map<MediaCategory, List<FileItem>>? = null
+    private var hiddenAllCache: HiddenCategorySnapshot? = null
     private val hiddenScanLock = Any()
     private val prewarmExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -401,67 +406,145 @@ object FileOps {
         root: File,
         category: MediaCategory,
         sortOrder: SortOrder = SortOrder.NEWEST,
-        showHidden: Boolean = false
-    ): List<FileItem> {
+        showHidden: Boolean = false,
+        shouldStop: () -> Boolean = { false }
+    ): MediaScanResult<FileItem> {
         if (showHidden) {
-            val all = ensureHiddenAllCache(context, root)
-            return sortItems(all[category] ?: emptyList(), sortOrder, foldersFirst = false)
+            val snapshot = ensureHiddenAllCache(context, root, shouldStop)
+            val items = sortItems(
+                snapshot.buckets[category] ?: emptyList(),
+                sortOrder,
+                foldersFirst = false
+            )
+            return MediaScanResult(items, snapshot.progress)
         }
-        val fast = runCatching { queryMediaStore(context, category, sortOrder) }.getOrNull()
-        if (fast != null) {
-            return mergeFreshDiskFiles(root, category, fast, sortOrder)
-        }
-        return scanCategoryFallback(root, category, sortOrder)
-    }
 
+        val fast = runCatching {
+            queryMediaStore(context, category, sortOrder)
+        }
+
+        return if (fast.isSuccess) {
+            mergeFreshDiskFiles(
+                root = root,
+                category = category,
+                base = fast.getOrThrow(),
+                sortOrder = sortOrder,
+                shouldStop = shouldStop
+            )
+        } else {
+            scanCategoryFallback(
+                root = root,
+                category = category,
+                sortOrder = sortOrder,
+                shouldStop = shouldStop
+            )
+        }
+    }
 
     private fun mergeFreshDiskFiles(
         root: File,
         category: MediaCategory,
         base: List<FileItem>,
-        sortOrder: SortOrder
-    ): List<FileItem> {
+        sortOrder: SortOrder,
+        shouldStop: () -> Boolean
+    ): MediaScanResult<FileItem> {
         val seen = HashSet<String>(base.size + 128)
         val merged = ArrayList<FileItem>(base.size + 64)
+
         for (item in base) {
             if (seen.add(item.path)) merged.add(item)
         }
+
         val hotDirs = listOf(
             "Download", "Downloads", "Movies", "DCIM", "Pictures",
             "Music", "Recordings", "Documents", "LocalFM", "Telegram", "Zalo", "TikTok"
         )
         val exts = category.exts
         val stack = ArrayDeque<Pair<File, Int>>()
+
         for (name in hotDirs) {
             val d = File(root, name)
             if (d.isDirectory && d.canRead()) stack.addLast(d to 0)
         }
-        var added = 0
+
+        var visitedDirs = 0
+        var failedDirs = 0
+        var cancelled = false
+
         while (stack.isNotEmpty()) {
+            if (shouldStop()) {
+                cancelled = true
+                break
+            }
+
             val (dir, depth) = stack.removeLast()
-            val children = dir.listFiles() ?: continue
+            visitedDirs++
+
+            val children = dir.listFiles()
+            if (children == null) {
+                failedDirs++
+                continue
+            }
+
             for (f in children) {
+                if (shouldStop()) {
+                    cancelled = true
+                    break
+                }
+
                 val fn = f.name
                 if (fn.startsWith(".")) continue
                 if (isSymlink(f)) continue
+
                 if (isDirectoryNoFollow(f)) {
-                    if (depth < 3 && !isBlackholeDirName(fn) && !isBlackholePath(f.path)) {
+                    if (depth < 3 &&
+                        !isBlackholeDirName(fn) &&
+                        !isBlackholePath(f.path)
+                    ) {
                         stack.addLast(f to (depth + 1))
                     }
                 } else if (f.isFile && f.length() > 0L) {
                     val ext = f.extension.lowercase(Locale.ROOT)
                     if (ext in exts && seen.add(f.path)) {
-                        merged.add(FileItem(f, fn, f.path, false, f.length(), f.lastModified()))
-                        added++
+                        merged.add(
+                            FileItem(
+                                f, fn, f.path, false,
+                                f.length(), f.lastModified()
+                            )
+                        )
                     }
                 }
             }
+
+            if (cancelled) break
         }
-        return if (added > 0) sortItems(merged, sortOrder, foldersFirst = false) else merged
+
+        val complete = !cancelled && failedDirs == 0
+        val reason = when {
+            cancelled -> "Đã chuyển khỏi danh mục đang quét"
+            failedDirs > 0 -> "Có $failedDirs thư mục bổ sung không đọc được"
+            else -> null
+        }
+
+        return MediaScanResult(
+            sortItems(merged, sortOrder, foldersFirst = false),
+            MediaScanProgress(
+                visitedDirectories = visitedDirs,
+                matchedFiles = merged.size,
+                failedDirectories = failedDirs,
+                complete = complete,
+                reason = reason
+            )
+        )
     }
 
-    private fun ensureHiddenAllCache(context: Context, root: File): Map<MediaCategory, List<FileItem>> {
+    private fun ensureHiddenAllCache(
+        context: Context,
+        root: File,
+        shouldStop: () -> Boolean = { false }
+    ): HiddenCategorySnapshot {
         hiddenAllCache?.let { return it }
+
         synchronized(hiddenScanLock) {
             hiddenAllCache?.let { return it }
 
@@ -469,97 +552,254 @@ object FileOps {
             for (cat in MediaCategory.entries) {
                 for (ext in cat.exts) extToCat[ext] = cat
             }
-            val buckets = HashMap<MediaCategory, ArrayList<FileItem>>(MediaCategory.entries.size)
-            for (cat in MediaCategory.entries) buckets[cat] = ArrayList(256)
+
+            val buckets = HashMap<MediaCategory, ArrayList<FileItem>>(
+                MediaCategory.entries.size
+            )
+            for (cat in MediaCategory.entries) {
+                buckets[cat] = ArrayList(256)
+            }
+
             val seen = HashSet<String>(4096)
             val rootPath = root.path
+            var visitedDirs = 0
+            var failedDirs = 0
+            var matchedFiles = 0
+            var mediaStoreComplete = false
+            var mediaStoreFailed = false
+            var timedOut = false
+            var cancelled = false
 
-            // Tang 1: Doc nhanh toan bo so MediaStore.Files (gom ca media_type=0 trong thu muc an / .nomedia)
-            runCatching {
+            // Nguồn 1: MediaStore.Files.
+            try {
                 val uri = android.provider.MediaStore.Files.getContentUri("external")
-                val proj = arrayOf(
+                val projection = arrayOf(
                     android.provider.MediaStore.Files.FileColumns.DATA,
                     android.provider.MediaStore.Files.FileColumns.SIZE,
                     android.provider.MediaStore.Files.FileColumns.DATE_MODIFIED
                 )
-                val sel = "${android.provider.MediaStore.Files.FileColumns.SIZE} > 0"
-                context.contentResolver.query(uri, proj, sel, null, null)?.use { c ->
-                    val iData = c.getColumnIndex(android.provider.MediaStore.Files.FileColumns.DATA)
-                    val iSize = c.getColumnIndex(android.provider.MediaStore.Files.FileColumns.SIZE)
-                    val iMod = c.getColumnIndex(android.provider.MediaStore.Files.FileColumns.DATE_MODIFIED)
+                val selection =
+                    "${android.provider.MediaStore.Files.FileColumns.SIZE} > 0"
+
+                val cursor = context.contentResolver.query(
+                    uri, projection, selection, null, null
+                ) ?: error("MediaStore.Files không trả về dữ liệu")
+
+                cursor.use { c ->
+                    val iData = c.getColumnIndex(
+                        android.provider.MediaStore.Files.FileColumns.DATA
+                    )
+                    val iSize = c.getColumnIndex(
+                        android.provider.MediaStore.Files.FileColumns.SIZE
+                    )
+                    val iMod = c.getColumnIndex(
+                        android.provider.MediaStore.Files.FileColumns.DATE_MODIFIED
+                    )
+
+                    if (iData < 0) {
+                        error("MediaStore.Files thiếu cột đường dẫn")
+                    }
+
                     while (c.moveToNext()) {
-                        val path = if (iData >= 0) c.getString(iData) else null
-                        if (path.isNullOrEmpty() || !path.startsWith(rootPath) || isBlackholePath(path)) continue
+                        if (shouldStop()) {
+                            cancelled = true
+                            break
+                        }
+
+                        val path = c.getString(iData)
+                        if (path.isNullOrEmpty() ||
+                            !path.startsWith(rootPath) ||
+                            isBlackholePath(path)
+                        ) continue
+
                         val dot = path.lastIndexOf('.')
                         val slash = path.lastIndexOf('/')
                         if (dot <= slash + 1 || dot >= path.length - 1) continue
+
                         val ext = path.substring(dot + 1).lowercase(Locale.ROOT)
                         val cat = extToCat[ext] ?: continue
                         if (!seen.add(path)) continue
+
                         val size = if (iSize >= 0) c.getLong(iSize) else 0L
-                        val mod = (if (iMod >= 0) c.getLong(iMod) else 0L) * 1000L
-                        val name = if (slash >= 0) path.substring(slash + 1) else path
-                        buckets[cat]!!.add(FileItem(File(path), name, path, false, size, mod))
+                        val modified =
+                            (if (iMod >= 0) c.getLong(iMod) else 0L) * 1000L
+                        val name = path.substring(slash + 1)
+
+                        buckets[cat]!!.add(
+                            FileItem(
+                                File(path), name, path,
+                                false, size, modified
+                            )
+                        )
+                        matchedFiles++
                     }
                 }
+
+                mediaStoreComplete = !cancelled
+            } catch (_: Throwable) {
+                mediaStoreFailed = true
             }
 
-            // Tang 2: Vot bu tep an/.nomedia moi tao chua len so (ne ho den + khoa gio cung tung nhanh)
+            // Nguồn 2: quét bổ sung các tệp ẩn và .nomedia.
             val androidData = File(root, "Android/data").path
             val androidObb = File(root, "Android/obb").path
-            val topChildren = root.listFiles() ?: emptyArray()
             val globalDeadline = System.nanoTime() + 1_500_000_000L
 
-            for (top in topChildren) {
-                if (System.nanoTime() > globalDeadline) break
-                if (isSymlink(top)) continue
-                val topName = top.name
-                if (isDirectoryNoFollow(top)) {
-                    if (isBlackholeDirName(topName)) continue
-                    val branchDeadline = minOf(globalDeadline, System.nanoTime() + 260_000_000L)
-                    val stack = ArrayDeque<File>()
-                    stack.add(top)
-                    while (stack.isNotEmpty() && System.nanoTime() <= branchDeadline) {
-                        val cur = stack.removeLast()
-                        val cp = cur.path
-                        if (cp == androidData || cp == androidObb) continue
-                        val kids = cur.listFiles() ?: continue
-                        for (f in kids) {
-                            if (isSymlink(f)) continue
-                            val fn = f.name
-                            if (isDirectoryNoFollow(f)) {
-                                if (!isBlackholeDirName(fn)) {
-                                    val fp = f.path
-                                    if (fp != androidData && fp != androidObb) stack.add(f)
+            val topChildren = if (cancelled) {
+                emptyArray()
+            } else {
+                root.listFiles()
+            }
+
+            if (!cancelled && topChildren == null) {
+                failedDirs++
+            }
+
+            if (topChildren != null && !cancelled) {
+                for (top in topChildren) {
+                    if (shouldStop()) {
+                        cancelled = true
+                        break
+                    }
+                    if (System.nanoTime() > globalDeadline) {
+                        timedOut = true
+                        break
+                    }
+                    if (isSymlink(top)) continue
+
+                    val topName = top.name
+
+                    if (isDirectoryNoFollow(top)) {
+                        if (isBlackholeDirName(topName)) continue
+
+                        val branchDeadline = minOf(
+                            globalDeadline,
+                            System.nanoTime() + 260_000_000L
+                        )
+                        val stack = ArrayDeque<File>()
+                        stack.add(top)
+
+                        while (stack.isNotEmpty()) {
+                            if (shouldStop()) {
+                                cancelled = true
+                                break
+                            }
+                            if (System.nanoTime() > branchDeadline) {
+                                timedOut = true
+                                break
+                            }
+
+                            val cur = stack.removeLast()
+                            val currentPath = cur.path
+                            if (currentPath == androidData ||
+                                currentPath == androidObb
+                            ) continue
+
+                            visitedDirs++
+                            val children = cur.listFiles()
+                            if (children == null) {
+                                failedDirs++
+                                continue
+                            }
+
+                            for (f in children) {
+                                if (shouldStop()) {
+                                    cancelled = true
+                                    break
                                 }
-                            } else {
-                                val dot = fn.lastIndexOf('.')
-                                if (dot <= 0 || dot >= fn.length - 1) continue
-                                val ext = fn.substring(dot + 1).lowercase(Locale.ROOT)
-                                val cat = extToCat[ext] ?: continue
-                                val fp = f.path
-                                if (!seen.add(fp)) continue
+                                if (isSymlink(f)) continue
+
+                                val name = f.name
+                                if (isDirectoryNoFollow(f)) {
+                                    if (!isBlackholeDirName(name)) {
+                                        val path = f.path
+                                        if (path != androidData &&
+                                            path != androidObb
+                                        ) {
+                                            stack.add(f)
+                                        }
+                                    }
+                                } else {
+                                    val dot = name.lastIndexOf('.')
+                                    if (dot <= 0 || dot >= name.length - 1) {
+                                        continue
+                                    }
+
+                                    val ext = name.substring(dot + 1)
+                                        .lowercase(Locale.ROOT)
+                                    val cat = extToCat[ext] ?: continue
+                                    val path = f.path
+                                    if (!seen.add(path)) continue
+
+                                    buckets[cat]!!.add(
+                                        FileItem(
+                                            f, name, path, false,
+                                            f.length(), f.lastModified()
+                                        )
+                                    )
+                                    matchedFiles++
+                                }
+                            }
+
+                            if (cancelled) break
+                        }
+
+                        if (cancelled) break
+                        if (timedOut) break
+                    } else {
+                        val dot = topName.lastIndexOf('.')
+                        if (dot > 0 && dot < topName.length - 1) {
+                            val ext = topName.substring(dot + 1)
+                                .lowercase(Locale.ROOT)
+                            val cat = extToCat[ext]
+                            val path = top.path
+
+                            if (cat != null && seen.add(path)) {
                                 buckets[cat]!!.add(
-                                    FileItem(f, fn, fp, false, f.length(), f.lastModified())
+                                    FileItem(
+                                        top, topName, path, false,
+                                        top.length(), top.lastModified()
+                                    )
                                 )
+                                matchedFiles++
                             }
                         }
                     }
-                } else {
-                    val dot = topName.lastIndexOf('.')
-                    if (dot > 0 && dot < topName.length - 1) {
-                        val ext = topName.substring(dot + 1).lowercase(Locale.ROOT)
-                        val cat = extToCat[ext]
-                        val fp = top.path
-                        if (cat != null && seen.add(fp)) {
-                            buckets[cat]!!.add(FileItem(top, topName, fp, false, top.length(), top.lastModified()))
-                        }
-                    }
                 }
             }
 
-            hiddenAllCache = buckets
-            return buckets
+            val complete =
+                mediaStoreComplete &&
+                !mediaStoreFailed &&
+                !timedOut &&
+                !cancelled &&
+                failedDirs == 0
+
+            val reason = when {
+                cancelled -> "Đã chuyển khỏi danh mục đang quét"
+                timedOut -> "Hết thời gian quét bổ sung"
+                mediaStoreFailed -> "Không đọc được đầy đủ MediaStore"
+                failedDirs > 0 ->
+                    "Có $failedDirs thư mục không đọc được"
+                !mediaStoreComplete ->
+                    "Nguồn MediaStore chưa được đọc hết"
+                else -> null
+            }
+
+            val snapshot = HiddenCategorySnapshot(
+                buckets = buckets,
+                progress = MediaScanProgress(
+                    visitedDirectories = visitedDirs,
+                    matchedFiles = matchedFiles,
+                    failedDirectories = failedDirs,
+                    complete = complete,
+                    reason = reason
+                )
+            )
+
+            // Không biến dữ liệu dở dang thành cache hoàn chỉnh.
+            if (complete) hiddenAllCache = snapshot
+            return snapshot
         }
     }
 
@@ -585,12 +825,17 @@ object FileOps {
         val sqlSort = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
         val out = ArrayList<FileItem>(512)
 
-        context.contentResolver.query(uri, projection, selection, null, sqlSort)?.use { c ->
+        val cursor = context.contentResolver.query(
+            uri, projection, selection, null, sqlSort
+        ) ?: error("MediaStore không trả về dữ liệu")
+        cursor.use { c ->
             val idxData = c.getColumnIndex(MediaStore.MediaColumns.DATA)
             val idxName = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
             val idxSize = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
             val idxMod = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
-            if (idxData < 0) return emptyList()
+            if (idxData < 0) {
+                error("MediaStore thiếu cột đường dẫn; chuyển sang quét dự phòng")
+            }
 
             while (c.moveToNext()) {
                 val path = c.getString(idxData) ?: continue
@@ -617,24 +862,63 @@ object FileOps {
         return sortItems(out, sortOrder, foldersFirst = false)
     }
 
-    private fun scanCategoryFallback(root: File, category: MediaCategory, sortOrder: SortOrder = SortOrder.NEWEST): List<FileItem> {
+    private fun scanCategoryFallback(
+        root: File,
+        category: MediaCategory,
+        sortOrder: SortOrder = SortOrder.NEWEST,
+        shouldStop: () -> Boolean = { false }
+    ): MediaScanResult<FileItem> {
         val found = mutableListOf<FileItem>()
         val queue = ArrayDeque<File>()
         queue.add(root)
-        val visitedLimit = 30000
-        var visited = 0
 
-        while (queue.isNotEmpty() && visited < visitedLimit) {
+        val visitedLimit = 30000
+        var visitedEntries = 0
+        var visitedDirs = 0
+        var failedDirs = 0
+        var limitReached = false
+        var cancelled = false
+
+        while (queue.isNotEmpty()) {
+            if (shouldStop()) {
+                cancelled = true
+                break
+            }
+            if (visitedEntries >= visitedLimit) {
+                limitReached = true
+                break
+            }
+
             val dir = queue.removeFirst()
-            val children = dir.listFiles() ?: continue
+            visitedDirs++
+
+            val children = dir.listFiles()
+            if (children == null) {
+                failedDirs++
+                continue
+            }
+
             for (f in children) {
-                visited++
+                if (shouldStop()) {
+                    cancelled = true
+                    break
+                }
+                if (visitedEntries >= visitedLimit) {
+                    limitReached = true
+                    break
+                }
+
+                visitedEntries++
+
                 val name = f.name
                 if (name.startsWith(".")) continue
                 if (isSymlink(f)) continue
+
                 if (isDirectoryNoFollow(f)) {
                     val parentName = dir.name
-                    if (parentName == "Android" && (name == "data" || name == "obb")) continue
+                    if (parentName == "Android" &&
+                        (name == "data" || name == "obb")
+                    ) continue
                     queue.add(f)
                 } else {
                     val ext = f.extension.lowercase(Locale.ROOT)
@@ -652,8 +936,35 @@ object FileOps {
                     }
                 }
             }
+
+            if (cancelled || limitReached) break
         }
-        return sortItems(found, sortOrder, foldersFirst = false)
+
+        val complete =
+            queue.isEmpty() &&
+            !cancelled &&
+            !limitReached &&
+            failedDirs == 0
+
+        val reason = when {
+            cancelled -> "Đã chuyển khỏi danh mục đang quét"
+            limitReached || queue.isNotEmpty() ->
+                "Đạt giới hạn $visitedLimit mục; kết quả chưa đầy đủ"
+            failedDirs > 0 ->
+                "Có $failedDirs thư mục không đọc được"
+            else -> null
+        }
+
+        return MediaScanResult(
+            sortItems(found, sortOrder, foldersFirst = false),
+            MediaScanProgress(
+                visitedDirectories = visitedDirs,
+                matchedFiles = found.size,
+                failedDirectories = failedDirs,
+                complete = complete,
+                reason = reason
+            )
+        )
     }
 
     fun copyItem(src: File, destDir: File): Result<File> = runCatching {

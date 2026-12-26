@@ -115,3 +115,16 @@
 - Kiểm thử giao diện thực tế: chờ người dùng nghiệm thu.
 - File nguồn giao diện: `DeepBridgeUi.kt`.
 
+## LOCAL Media — độ tin cậy quét dữ liệu
+
+- Scanner LOCAL trả về danh sách cùng trạng thái quét: hoàn tất, chưa đầy đủ hoặc đã hủy.
+- Nhánh MediaStore báo lỗi khi không lấy được cursor hoặc thiếu cột đường dẫn; khi đó chuyển sang quét dự phòng thay vì coi dữ liệu rỗng là kết quả hợp lệ.
+- Nhánh quét dự phòng báo rõ khi chạm giới hạn 30.000 mục hoặc gặp thư mục không đọc được.
+- Nhánh hiển thị tệp ẩn chỉ lưu cache khi MediaStore và quét bổ sung hoàn tất; kết quả hết thời hạn hoặc bị hủy không được lưu thành cache hoàn chỉnh.
+- Khi đổi danh mục, scanner LOCAL nhận tín hiệu dừng từ mã yêu cầu hiện hành; kết quả cũ không cập nhật giao diện.
+- Giao diện giữ các mục đã tìm được và hiển thị thông báo chưa đầy đủ khi scanner bị giới hạn, gặp lỗi hoặc bị hủy.
+- Bảo toàn MediaStore, quyền Android, nhóm album/thư mục/thời gian, trình xem, chọn nhiều, Chép/Dời và Media Studio.
+- TERMUX và DEEP giữ nguyên scanner, cơ chế quyền và định danh nguồn.
+- Build Release, kiểm tra APK, quyền và cài đặt: PASS theo `artifacts/build.sh release --install`.
+- Kiểm thử giao diện và thao tác thực tế: chờ người dùng nghiệm thu.
+- File nguồn chạm: `FileOps.kt`, `FileBrowserUi.kt`.
