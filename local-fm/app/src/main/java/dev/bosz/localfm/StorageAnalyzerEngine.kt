@@ -534,11 +534,18 @@ object UnifiedIndexSync {
             safMediaCache.remove(cacheKey)
         }
 
-        val rootId = runCatching { TermuxSafOps.rootDocId(treeUri) }.getOrNull()
+        val rootResult = runCatching { TermuxSafOps.rootDocId(treeUri) }
+        val rootId = rootResult.getOrNull()
         if (rootId.isNullOrBlank()) {
+            val rootError = rootResult.exceptionOrNull()
+            val rootReason = if (rootError is SecurityException) {
+                "SAF từ chối quyền truy cập thư mục gốc; quyền thư mục Termux có thể không còn hiệu lực"
+            } else {
+                "Không truy cập được SAF root; URI hoặc nhà cung cấp tài liệu không hợp lệ"
+            }
             val result = MediaScanResult<SafCachedEntry>(
                 emptyList(),
-                MediaScanProgress(0, 0, 1, false, "Không lấy được SAF root document ID")
+                MediaScanProgress(0, 0, 1, false, rootReason)
             )
             runCatching { onPartial?.invoke(result.entries, result.progress) }
             return result
@@ -558,6 +565,7 @@ object UnifiedIndexSync {
         val deadline = System.currentTimeMillis() + MEDIA_SCAN_TIMEOUT_MS
         var visited = 0
         var failed = 0
+        var permissionDenied = false
         var rootOk = false
         var stopReason: String? = null
         var lastPublishMs = 0L
@@ -612,6 +620,9 @@ object UnifiedIndexSync {
 
             val children = response.getOrNull()
             if (children == null) {
+                if (response.exceptionOrNull() is SecurityException) {
+                    permissionDenied = true
+                }
                 failed++
                 publish()
                 continue
@@ -661,9 +672,15 @@ object UnifiedIndexSync {
 
         val complete = rootOk && queue.isEmpty() && failed == 0 && stopReason == null
         val reason = if (complete) null else stopReason
-            ?: if (!rootOk) "Không đọc được thư mục gốc SAF"
-            else if (failed > 0) "Có $failed thư mục SAF không đọc được"
-            else "Cây SAF chưa được duyệt hết"
+            ?: if (permissionDenied) {
+                "SAF từ chối quyền truy cập ở ít nhất một nhánh; quyền thư mục Termux có thể không còn hiệu lực"
+            } else if (!rootOk) {
+                "Không đọc được thư mục gốc SAF; nhà cung cấp tài liệu không trả được dữ liệu"
+            } else if (failed > 0) {
+                "Nhà cung cấp SAF không đọc được $failed nhánh"
+            } else {
+                "Cây SAF chưa được duyệt hết"
+            }
 
         val result = MediaScanResult(
             out.toList(),

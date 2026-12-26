@@ -128,3 +128,15 @@
 - Build Release, kiểm tra APK, quyền và cài đặt: PASS theo `artifacts/build.sh release --install`.
 - Kiểm thử giao diện và thao tác thực tế: chờ người dùng nghiệm thu.
 - File nguồn chạm: `FileOps.kt`, `FileBrowserUi.kt`.
+- Nghiệm thu UI/UX: người dùng trực tiếp xác nhận LOCAL Media đạt; hoàn thành nghiệm thu trang.
+
+## TERMUX Media — phân loại lỗi quyền SAF và lỗi nhà cung cấp
+
+- Scanner phân biệt `SecurityException` khi truy cập SAF với lỗi đọc nhánh từ nhà cung cấp tài liệu.
+- Nếu SAF từ chối quyền ở thư mục gốc hoặc nhánh con, thông báo nêu rõ quyền truy cập có thể không còn hiệu lực.
+- Nếu lỗi đọc không phải `SecurityException`, thông báo nêu lỗi nhà cung cấp SAF và số nhánh không đọc được.
+- Giữ nguyên kết quả một phần, giới hạn quét, hủy theo danh mục, cache chỉ lưu lượt hoàn chỉnh và định danh SAF.
+- Build Release, kiểm tra APK, quyền, cài đặt và runtime: PASS theo `artifacts/build.sh release --install`.
+- Kiểm thử giao diện và thao tác thực tế: chờ người dùng nghiệm thu.
+- File nguồn chạm: `StorageAnalyzerEngine.kt`, `Progress.md`.
+- Backup phiên làm việc: `/data/data/com.termux/files/home/None/backup/local-fm/20261226T090330Z-21987/`.
