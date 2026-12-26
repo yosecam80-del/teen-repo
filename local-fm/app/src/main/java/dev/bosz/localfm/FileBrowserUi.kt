@@ -231,6 +231,12 @@ fun LocalFmApp(
     var searchContextTarget by remember { mutableStateOf<SearchTarget?>(null) }
     var searchUseRelevanceSort by remember { mutableStateOf(true) }
     var searchReloadTick by remember { mutableStateOf(0) }
+    var pendingSearchSafTarget by remember {
+        mutableStateOf<Pair<Uri, SafItem>?>(null)
+    }
+    var pendingSearchDeepPath by remember {
+        mutableStateOf<String?>(null)
+    }
 
     fun addSearchTargets(newTargets: List<SearchTarget>) {
         if (newTargets.isEmpty()) return
@@ -2459,6 +2465,13 @@ fun LocalFmApp(
                 )
 
                 ViewMode.TERMUX -> TermuxSafBrowser(
+                    initialSearchTreeUri = pendingSearchSafTarget?.first,
+                    initialSearchTarget = pendingSearchSafTarget?.second,
+                    onSearchTargetConsumed = { docId ->
+                        if (pendingSearchSafTarget?.second?.docId == docId) {
+                            pendingSearchSafTarget = null
+                        }
+                    },
                     onOpenDual = { mode = ViewMode.DUAL },
                     rootLocalDir = root,
                     downloadDir = dlDir,
@@ -2484,6 +2497,12 @@ fun LocalFmApp(
                 )
 
                 ViewMode.DEEP -> DeepStorageBrowser(
+                    initialSearchPath = pendingSearchDeepPath,
+                    onSearchTargetConsumed = { path ->
+                        if (pendingSearchDeepPath == path) {
+                            pendingSearchDeepPath = null
+                        }
+                    },
                     onOpenDual = { mode = ViewMode.DUAL },
                     showHidden = showHidden,
                     sortOrder = sortOrder,
@@ -2614,6 +2633,16 @@ fun LocalFmApp(
                     onOpenLocalDir = { dir ->
                         mode = ViewMode.SINGLE
                         loadSingle(dir)
+                    },
+                    onOpenSafDir = { treeUri, item ->
+                        pendingSearchDeepPath = null
+                        pendingSearchSafTarget = treeUri to item
+                        mode = ViewMode.TERMUX
+                    },
+                    onOpenDeepDir = { path ->
+                        pendingSearchSafTarget = null
+                        pendingSearchDeepPath = path
+                        mode = ViewMode.DEEP
                     },
                     onOpenLocalFile = { item, pool ->
                         when {

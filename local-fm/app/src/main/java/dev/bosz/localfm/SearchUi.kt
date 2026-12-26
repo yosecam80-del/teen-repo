@@ -94,6 +94,8 @@ fun SearchScreen(
     onBack: () -> Unit,
     onRegisterBack: ((() -> Boolean)?) -> Unit,
     onOpenLocalDir: (File) -> Unit,
+    onOpenSafDir: (Uri, SafItem) -> Unit,
+    onOpenDeepDir: (String) -> Unit,
     onOpenLocalFile: (FileItem, List<FileItem>) -> Unit,
     onOpenMediaSession: (MediaViewerSession) -> Unit,
     onOpenDocument: (DocSource) -> Unit,
@@ -278,7 +280,7 @@ fun SearchScreen(
             }
             is SearchHit.Saf -> {
                 if (hit.isDir) {
-                    onStatus("Thư mục Termux: ${hit.pathDisplay}/${hit.name} (nhấn giữ để + Đích hoặc + Rổ trắng)")
+                    onOpenSafDir(hit.treeUri, hit.item)
                 } else {
                     val kind = FileOps.mediaKindOf(File(hit.name))
                     if (kind != null) {
@@ -292,7 +294,7 @@ fun SearchScreen(
             }
             is SearchHit.Deep -> {
                 if (hit.isDir) {
-                    onStatus("Thư mục Vùng sâu: ${hit.item.path} (nhấn giữ để + Đích hoặc + Rổ trắng)")
+                    onOpenDeepDir(hit.item.path)
                 } else {
                     val kind = FileOps.mediaKindOf(File(hit.name))
                     if (kind != null) {

@@ -160,3 +160,14 @@
 - Build Release và cài đặt: PASS theo `artifacts/build.sh release --install`.
 - Kiểm thử giao diện và điều hướng thực tế: chờ người dùng nghiệm thu.
 - Phiên thực thi: `20261226T132358Z-11477`.
+
+## Unified Search — điều hướng thư mục TERMUX/DEEP
+
+- Chạm thư mục TERMUX từ kết quả tìm kiếm chuyển sang TERMUX Explorer bằng tree URI và document ID; breadcrumb được dựng bằng cách lần ngược parentDocumentId đến SAF root.
+- Nếu snapshot SAF hiện tại thiếu mắt xích tổ tiên, Explorer quét SAF bổ sung để dựng chuỗi điều hướng; không diễn giải document ID thành đường dẫn Unix.
+- Chạm thư mục DEEP chuyển sang DEEP Explorer, xác định Android/data hoặc Android/obb từ đường dẫn thực và mở đúng thư mục đích.
+- Parent giữ yêu cầu điều hướng đến khi Explorer tiếp nhận; trạng thái đích không bị xóa chỉ vì chuyển màn hình.
+- Bảo toàn LOCAL open, SAF identity, Deep Bridge Binder, quyền truy cập, scanner tìm kiếm và cơ chế thao tác hiện có.
+- Build Release, kiểm tra APK, quyền và cài đặt/runtime: PASS theo `artifacts/build.sh release --install`.
+- Kiểm thử giao diện và điều hướng thực tế: chờ người dùng nghiệm thu.
+- File nguồn chạm: `SearchUi.kt`, `FileBrowserUi.kt`, `TermuxSafOps.kt`, `DeepBridgeUi.kt`.

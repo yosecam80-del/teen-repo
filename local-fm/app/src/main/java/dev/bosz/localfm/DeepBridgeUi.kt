@@ -158,7 +158,9 @@ fun DeepStorageBrowser(
     onOpenMediaSession: (MediaViewerSession) -> Unit = {},
     onOpenDocument: (DocSource) -> Unit = {},
     onAddWhitelist: (List<WhitelistItem>) -> Unit = {},
-    onAddSearchTargets: (List<SearchTarget>) -> Unit = {}
+    onAddSearchTargets: (List<SearchTarget>) -> Unit = {},
+    initialSearchPath: String? = null,
+    onSearchTargetConsumed: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var bridgeStatus by remember { mutableStateOf(DeepBridgeClient.currentStatus()) }
@@ -356,6 +358,33 @@ fun DeepStorageBrowser(
         if (!DeepBridgeClient.currentStatus().connected && DeepBridgeClient.hasTermuxRunPermission(context)) {
             triggerTermuxStart(manual = false)
         }
+    }
+
+    LaunchedEffect(initialSearchPath) {
+        val targetPath = initialSearchPath ?: return@LaunchedEffect
+        val dataRoot = DeepBridgeProto.DEEP_DATA
+        val obbRoot = DeepBridgeProto.DEEP_OBB
+
+        val targetRoot = when {
+            targetPath == dataRoot ||
+                targetPath.startsWith(dataRoot.trimEnd('/') + "/") -> dataRoot
+            targetPath == obbRoot ||
+                targetPath.startsWith(obbRoot.trimEnd('/') + "/") -> obbRoot
+            else -> null
+        }
+
+        if (targetRoot == null) {
+            onStatus("Đường dẫn tìm kiếm không thuộc Android/data hoặc Android/obb.")
+            onSearchTargetConsumed(targetPath)
+            return@LaunchedEffect
+        }
+
+        rootPath = targetRoot
+        curPath = targetPath
+        nameFilter = ""
+        selectedPaths = emptySet()
+        deepRangeAnchors = emptyList()
+        onSearchTargetConsumed(targetPath)
     }
 
     LaunchedEffect(bridgeStatus.connected, curPath, showHidden, sortOrder, reloadTrigger) {

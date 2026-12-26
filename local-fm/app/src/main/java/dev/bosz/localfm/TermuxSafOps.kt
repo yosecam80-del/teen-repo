@@ -630,7 +630,10 @@ fun TermuxSafBrowser(
     onImportLocalItem: (Uri, String, File, () -> Unit) -> Unit = { _, _, _, _ -> },
     onOpenDocument: (DocSource) -> Unit = {},
     onAddWhitelist: (List<WhitelistItem>) -> Unit = {},
-    onAddSearchTargets: (List<SearchTarget>) -> Unit = {}
+    onAddSearchTargets: (List<SearchTarget>) -> Unit = {},
+    initialSearchTreeUri: Uri? = null,
+    initialSearchTarget: SafItem? = null,
+    onSearchTargetConsumed: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val safCtrl = LocalTermuxSaf.current
@@ -664,6 +667,35 @@ fun TermuxSafBrowser(
         val query = filterQuery.trim()
         if (query.isEmpty()) items
         else items.filter { it.name.contains(query, ignoreCase = true) }
+    }
+
+    fun resolveSearchStack(
+        target: SafItem,
+        entries: List<SafCachedEntry>,
+        rootId: String
+    ): List<SafDirNode>? {
+        val byId = entries.associateBy { it.docId }
+        val reverse = ArrayList<SafDirNode>()
+        val visited = HashSet<String>()
+        var cursor = target.docId
+
+        while (cursor != rootId) {
+            if (!visited.add(cursor)) return null
+
+            val entry = byId[cursor]
+            val nodeName = entry?.name
+                ?: if (cursor == target.docId) target.name else return null
+
+            reverse.add(SafDirNode(cursor, nodeName))
+
+            val parentId = entry?.parentDocId
+                ?: if (cursor == target.docId) target.parentDocumentId else null
+
+            if (parentId.isNullOrBlank()) return null
+            cursor = parentId
+        }
+
+        return listOf(SafDirNode(rootId, "~")) + reverse.asReversed()
     }
 
     fun reload(silent: Boolean = false) {
@@ -745,6 +777,74 @@ fun TermuxSafBrowser(
         selectedDocIds = emptySet()
         safRangeAnchors = emptyList()
         onDeleteSafBatch(targets) { reload(silent = true) }
+    }
+
+    LaunchedEffect(treeUri, initialSearchTreeUri, initialSearchTarget?.docId) {
+        val target = initialSearchTarget ?: return@LaunchedEffect
+        val activeTree = treeUri
+
+        if (activeTree == null || activeTree != initialSearchTreeUri) {
+            onStatus("Không thể mở kết quả: vùng SAF hiện tại không khớp nguồn tìm kiếm.")
+            onSearchTargetConsumed(target.docId)
+            return@LaunchedEffect
+        }
+
+        val rootId = runCatching {
+            TermuxSafOps.rootDocId(activeTree)
+        }.getOrNull()
+
+        if (rootId == null) {
+            onStatus("Không xác định được thư mục gốc SAF.")
+            onSearchTargetConsumed(target.docId)
+            return@LaunchedEffect
+        }
+
+        val cachedStack = resolveSearchStack(
+            target,
+            UnifiedIndexSync.currentSafEntries(),
+            rootId
+        )
+
+        if (cachedStack != null) {
+            stack = cachedStack
+            filterQuery = ""
+            onStatus("Đã mở đúng thư mục TERMUX từ kết quả tìm kiếm.")
+            onSearchTargetConsumed(target.docId)
+            return@LaunchedEffect
+        }
+
+        loading = true
+        SafBgRunner.run(
+            work = {
+                runCatching {
+                    UnifiedIndexSync.scanSafSnapshot(
+                        context = context,
+                        treeUri = activeTree,
+                        maxEntries = 45_000,
+                        timeoutMs = 18_000L
+                    )
+                }.getOrNull()
+            },
+            onDone = { scan ->
+                loading = false
+                val rebuiltStack = scan?.let {
+                    resolveSearchStack(target, it.first, rootId)
+                }
+
+                if (rebuiltStack != null) {
+                    stack = rebuiltStack
+                    filterQuery = ""
+                    onStatus("Đã mở đúng thư mục TERMUX từ kết quả tìm kiếm.")
+                } else {
+                    onStatus(
+                        "Không dựng được đầy đủ đường dẫn SAF của thư mục này. " +
+                        "Hãy làm mới vùng TERMUX rồi thử lại."
+                    )
+                }
+
+                onSearchTargetConsumed(target.docId)
+            }
+        )
     }
 
     LaunchedEffect(treeUri, curNode?.docId, showHidden, sortOrder) {
