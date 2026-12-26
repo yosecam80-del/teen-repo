@@ -105,3 +105,13 @@
 - Build Release, kiểm tra APK và cài đặt: PASS theo `artifacts/build.sh release --install`.
 - Kiểm thử giao diện thực tế sau cài đặt: chờ người dùng nghiệm thu.
 - File nguồn giao diện chạm: `FileBrowserUi.kt`.
+
+## DEEP Explorer: đồng bộ kết quả tải thư mục
+
+- Kết quả tải thư mục chỉ cập nhật giao diện khi yêu cầu vẫn mới nhất và ngữ cảnh đường dẫn, bộ lọc, sắp xếp, kết nối còn hợp lệ.
+- Khi mất kết nối hoặc giao diện bị hủy, các yêu cầu đang chạy được vô hiệu hóa; kết quả cũ không ghi đè danh sách hiện hành.
+- Chuẩn hóa nhãn trạng thái và thao tác DEEP Explorer bằng tiếng Việt dễ hiểu; giữ nguyên cầu nối, quyền truy cập và thao tác dữ liệu.
+- Build Release và cài đặt: PASS bằng `artifacts/build.sh release --install`.
+- Kiểm thử giao diện thực tế: chờ người dùng nghiệm thu.
+- File nguồn giao diện: `DeepBridgeUi.kt`.
+

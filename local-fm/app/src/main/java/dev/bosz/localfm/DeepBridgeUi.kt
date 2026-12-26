@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 private val DeepCardDark: Color get() = FmTheme.c.surface
 private val DeepTileBg: Color get() = FmTheme.c.surfaceElevated
@@ -120,7 +122,7 @@ fun DeepEntryCard(
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = if (connected) "Sống" else "Tắt",
+                    text = if (connected) "Đã kết nối" else "Chưa kết nối",
                     color = if (connected) DeepGreen else DeepAmber,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold
@@ -167,6 +169,9 @@ fun DeepStorageBrowser(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var nameFilter by remember { mutableStateOf("") }
+    val latestCurPath by rememberUpdatedState(curPath)
+    val latestShowHidden by rememberUpdatedState(showHidden)
+    val latestSortOrder by rememberUpdatedState(sortOrder)
     val visibleItems = remember(items, nameFilter) {
         val query = nameFilter.trim()
         if (query.isEmpty()) items else items.filter { it.name.contains(query, ignoreCase = true) }
@@ -183,8 +188,14 @@ fun DeepStorageBrowser(
     var detailTarget by remember { mutableStateOf<DeepItem?>(null) }
     var detailSha by remember { mutableStateOf<String?>(null) }
     var textPreview by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val reloadGeneration = remember { AtomicInteger(0) }
 
     fun reload(silent: Boolean = false) {
+        val requestId = reloadGeneration.incrementAndGet()
+        val targetDir = curPath
+        val requestShowHidden = showHidden
+        val requestSortOrder = sortOrder
+
         val st = DeepBridgeClient.refreshStatus()
         bridgeStatus = st
         if (!st.connected) {
@@ -194,10 +205,12 @@ fun DeepStorageBrowser(
             loading = false
             return
         }
-        val targetDir = curPath
+
         val keepOld = silent && lastLoadedPath == targetDir && items.isNotEmpty()
         if (!keepOld) {
-            val cached = DeepDirListCache.get(targetDir, showHidden, sortOrder)
+            val cached = DeepDirListCache.get(
+                targetDir, requestShowHidden, requestSortOrder
+            )
             if (cached != null) {
                 items = cached
                 lastLoadedPath = targetDir
@@ -207,23 +220,39 @@ fun DeepStorageBrowser(
             }
         }
         error = null
+
         DeepUiRunner.run(
-            work = { DeepBridgeClient.listDir(targetDir, showHidden, sortOrder) },
-            onDone = { res ->
-                loading = false
-                res.fold(
-                    onSuccess = {
-                        DeepDirListCache.put(targetDir, showHidden, sortOrder, it)
-                        items = it
-                        lastLoadedPath = targetDir
-                    },
-                    onFailure = {
-                        error = it.message ?: "Lỗi đọc vùng sâu"
-                        items = emptyList()
-                        lastLoadedPath = null
-                        bridgeStatus = DeepBridgeClient.refreshStatus()
-                    }
+            work = {
+                DeepBridgeClient.listDir(
+                    targetDir, requestShowHidden, requestSortOrder
                 )
+            },
+            onDone = { res ->
+                val requestStillCurrent =
+                    requestId == reloadGeneration.get() &&
+                    latestCurPath == targetDir &&
+                    latestShowHidden == requestShowHidden &&
+                    latestSortOrder == requestSortOrder &&
+                    DeepBridgeClient.currentStatus().connected
+
+                if (requestStillCurrent) {
+                    loading = false
+                    res.fold(
+                        onSuccess = {
+                            DeepDirListCache.put(
+                                targetDir, requestShowHidden, requestSortOrder, it
+                            )
+                            items = it
+                            lastLoadedPath = targetDir
+                        },
+                        onFailure = {
+                            error = it.message ?: "Lỗi đọc vùng sâu"
+                            items = emptyList()
+                            lastLoadedPath = null
+                            bridgeStatus = DeepBridgeClient.refreshStatus()
+                        }
+                    )
+                }
             }
         )
     }
@@ -317,7 +346,10 @@ fun DeepStorageBrowser(
             if (st.connected) autoStarting = false
         }
         DeepBridgeClient.addListener(listener)
-        onDispose { DeepBridgeClient.removeListener(listener) }
+        onDispose {
+            reloadGeneration.incrementAndGet()
+            DeepBridgeClient.removeListener(listener)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -332,8 +364,11 @@ fun DeepStorageBrowser(
         if (bridgeStatus.connected) {
             reload(silent = (lastLoadedPath == curPath && items.isNotEmpty()))
         } else {
+            reloadGeneration.incrementAndGet()
             items = emptyList()
             lastLoadedPath = null
+            loading = false
+            error = null
         }
     }
 
@@ -407,9 +442,9 @@ fun DeepStorageBrowser(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (bridgeStatus.connected) {
-                        "Trạm vùng sâu: Sống (uid=${bridgeStatus.daemonUid})"
+                        "DEEP: Đã kết nối (UID=${bridgeStatus.daemonUid})"
                     } else {
-                        "Trạm vùng sâu: Chưa bật"
+                        "DEEP: Chưa kết nối"
                     },
                     color = if (bridgeStatus.connected) DeepGreen else DeepAmber,
                     fontSize = 11.sp,
@@ -417,16 +452,16 @@ fun DeepStorageBrowser(
                 )
                 Text(
                     text = if (bridgeStatus.connected) {
-                        "Binder IPC nội bộ • PID=${bridgeStatus.daemonPid} • 0 mạng"
+                        "Kết nối nội bộ • Không dùng mạng"
                     } else {
-                        "Không cần Shizuku — kích bằng ADB từ Termux"
+                        "Khởi động cầu nối bằng ADB qua Termux."
                     },
                     color = DeepTextSub,
                     fontSize = 10.sp
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                DeepSmallBtn("Kiểm") {
+                DeepSmallBtn("Kiểm tra") {
                     reload()
                     onStatus(if (DeepBridgeClient.currentStatus().connected) "Trạm vùng sâu đang sống" else "Chưa thấy trạm vùng sâu")
                 }
@@ -472,7 +507,7 @@ fun DeepStorageBrowser(
                     text = if (autoStarting) {
                         "Đang gọi Termux tự kích trạm vùng sâu ngầm (vui lòng đợi 2–4 giây)..."
                     } else if (!DeepBridgeClient.hasTermuxRunPermission(context)) {
-                        "Chưa cấp quyền RUN_COMMAND. Cấp quyền cho Local FM trong Quyền và kết nối để tự kích cầu nối."
+                        "Chưa cấp quyền chạy lệnh Termux. Cấp quyền cho Local FM trong mục Quyền và kết nối để tự khởi động cầu nối."
                     } else {
                         "Bấm nút Tự kích trạm bên dưới để Local FM tự gọi Termux chạy ngầm (không cần copy-paste):"
                     },
@@ -530,7 +565,7 @@ fun DeepStorageBrowser(
                     }
                 }
                 Text(
-                    text = "2. Trạm chạy dưới quyền shell (uid=2000), đẩy đầu nối Binder trực tiếp vào Local FM (tuyệt đối không mở mạng, chỉ nhận lệnh từ đúng Local FM).",
+                    text = "Trạm chạy với quyền ADB giới hạn (UID 2000), kết nối nội bộ với Local FM; không mở mạng.",
                     color = DeepTextSub,
                     fontSize = 11.sp
                 )
@@ -623,7 +658,7 @@ fun DeepStorageBrowser(
                 }
             }
             DeepSmallBtn("↻") { reload() }
-            DeepSmallBtn("+TM") { showNewFolder = true }
+            DeepSmallBtn("+ Thư mục") { showNewFolder = true }
             DeepSmallBtn("⇄") { onOpenDual() }
             DeepSmallBtn("📋") {
                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -632,7 +667,7 @@ fun DeepStorageBrowser(
             }
         }
         Text(
-            text = if (nameFilter.isBlank()) "$dirCount TM • $fileCount tệp" else "${visibleItems.size}/${items.size} mục khớp",
+            text = if (nameFilter.isBlank()) "$dirCount thư mục • $fileCount tệp" else "${visibleItems.size}/${items.size} mục khớp",
             color = DeepTextSub,
             fontSize = 9.sp,
             maxLines = 1
@@ -680,10 +715,10 @@ fun DeepStorageBrowser(
                                     .clickable { selectRange() }
                                     .padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
-                                Text("Đoạn", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Chọn đoạn", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        DeepSmallBtn("Hết") { selectAll() }
+                        DeepSmallBtn("Tất cả") { selectAll() }
                         DeepSmallBtn("✕") {
                             selectedPaths = emptySet()
                             deepRangeAnchors = emptyList()
@@ -714,7 +749,7 @@ fun DeepStorageBrowser(
                             }
                             .padding(horizontal = 7.dp, vertical = 4.dp)
                     ) {
-                        Text("+ Đích", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Thêm đích", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         modifier = Modifier
@@ -730,7 +765,7 @@ fun DeepStorageBrowser(
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("+ Rổ trắng", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Thêm Rổ trắng", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         modifier = Modifier
@@ -1037,7 +1072,7 @@ fun DeepStorageBrowser(
                             onOpenDocument(DocSource.Deep(target.path, target.name, target.size, forceTextEditor = !isDoc))
                         }
                     }
-                    DeepDialogBtn("+ Rổ trắng (Whitelist)") {
+                    DeepDialogBtn("Thêm vào Rổ trắng") {
                         actionItem = null
                         onAddWhitelist(listOf(WhitelistItem.Deep(target.path, target.name, target.isDir, target.size, target.lastModified)))
                     }
