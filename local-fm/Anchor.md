@@ -346,6 +346,7 @@ Quy tắc điều hướng
 - Các trang con được truy cập từ tab chức năng tương ứng.
 - Thanh tìm kiếm luôn hiện diện trong Header.
 - Explorer và Media phải cho phép chọn vùng LOCAL, TERMUX hoặc DEEP.
+- Trong mỗi trang Media, nhãn danh mục hiện tại là nút mở bộ chọn danh mục; cho phép chuyển trực tiếp giữa Ảnh, Video, Âm thanh, Tài liệu và APK trong cùng vùng dữ liệu.
 - Điều hướng phải bảo toàn ngữ cảnh cần thiết.
 - Trạng thái thao tác đang diễn ra không bị mất ngoài ý muốn.
 - Người dùng phải nhận biết rõ vị trí hiện tại và đường quay lại.

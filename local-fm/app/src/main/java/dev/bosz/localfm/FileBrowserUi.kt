@@ -2000,13 +2000,12 @@ fun LocalFmApp(
                                 loadCategory(it, MediaZone.DEEP, termuxTreeUri = termuxTreeUri, deepConnected = deepConnected)
                             }
                         }
-                        Text(
-                            text = activeCategory?.label ?: "Media",
-                            color = TextSub,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        ModeChip(
+                            label = "${activeCategory?.label ?: "Media"} ▾",
+                            selected = true
+                        ) {
+                            mediaZonePicker = activeMediaZone
+                        }
                     }
                 }
                 mode == ViewMode.AI_HUB || mode == ViewMode.ANALYZER || mode == ViewMode.WHITELIST || showPermissionDashboard -> {
@@ -3113,7 +3112,7 @@ fun LocalFmApp(
             containerColor = CardDark,
             titleContentColor = TextMain,
             textContentColor = Color(0xFFCBD5E1),
-            title = { Text("Chọn catalog ${zone.label}") },
+            title = { Text("Chọn danh mục ${zone.label}") },
             text = {
                 Column {
                     listOf(

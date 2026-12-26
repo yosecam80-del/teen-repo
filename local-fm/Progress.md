@@ -87,3 +87,12 @@
 - Kiểm thử giao diện và luồng chuyển thực tế: chờ người dùng nghiệm thu.
 - File nguồn chạm: DetailCopyDialog.kt, MediaViewerUi.kt, FileBrowserUi.kt, TermuxSafOps.kt, DeepBridgeUi.kt, SearchUi.kt.
 - Backup phiên làm việc: ~/None/backup/local-fm/20261226T014043Z-21562/.
+
+## Media: chuyển danh mục trực tiếp trong cùng vùng
+
+- Nhãn danh mục hiện tại trên Header Media là nút mở bộ chọn danh mục.
+- Có thể chuyển trực tiếp giữa Ảnh, Video, Âm thanh, Tài liệu và APK trong cùng vùng LOCAL, TERMUX hoặc DEEP.
+- Chuyển danh mục đặt lại thư mục/album đang chọn và gọi lại luồng loadCategory hiện hữu; giữ nguyên scanner, engine, cơ chế quyền và định danh nguồn của từng vùng.
+- Bộ chọn sử dụng nhãn tiếng Việt; không thay đổi luồng điều hướng năm tab.
+- Build và cài đặt: PASS bằng artifacts/build.sh release --install.
+- File nguồn giao diện chạm: FileBrowserUi.kt.
