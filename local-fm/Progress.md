@@ -96,3 +96,12 @@
 - Bộ chọn sử dụng nhãn tiếng Việt; không thay đổi luồng điều hướng năm tab.
 - Build và cài đặt: PASS bằng artifacts/build.sh release --install.
 - File nguồn giao diện chạm: FileBrowserUi.kt.
+
+## Chuẩn hóa ngôn ngữ điều hướng và tiêu đề
+
+- Phạm vi: nhãn điều hướng nhóm Công cụ, chế độ hai ngăn, danh mục Media mặc định và tiêu đề Trung tâm chuyển dữ liệu.
+- Hiển thị các nhãn chức năng bằng tiếng Việt; giữ nguyên định danh kỹ thuật, trạng thái, luồng điều hướng và hành vi hiện có.
+- Không thay đổi cơ chế truy cập LOCAL, TERMUX, DEEP, dữ liệu, quyền hoặc cấu hình build.
+- Build Release, kiểm tra APK và cài đặt: PASS theo `artifacts/build.sh release --install`.
+- Kiểm thử giao diện thực tế sau cài đặt: chờ người dùng nghiệm thu.
+- File nguồn giao diện chạm: `FileBrowserUi.kt`.

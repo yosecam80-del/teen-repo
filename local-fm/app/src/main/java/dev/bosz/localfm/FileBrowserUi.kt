@@ -1973,7 +1973,7 @@ fun LocalFmApp(
                             showPermissionDashboard = false
                             mode = ViewMode.DEEP
                         }
-                        ModeChip("2 PANE", mode == ViewMode.DUAL) {
+                        ModeChip("Hai ngăn", mode == ViewMode.DUAL) {
                             showPermissionDashboard = false
                             mode = ViewMode.DUAL
                         }
@@ -2001,7 +2001,7 @@ fun LocalFmApp(
                             }
                         }
                         ModeChip(
-                            label = "${activeCategory?.label ?: "Media"} ▾",
+                            label = "${activeCategory?.label ?: "Đa phương tiện"} ▾",
                             selected = true
                         ) {
                             mediaZonePicker = activeMediaZone
@@ -2013,31 +2013,31 @@ fun LocalFmApp(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        ModeChip("AI HUB", mode == ViewMode.AI_HUB) {
+                        ModeChip("Trung tâm AI", mode == ViewMode.AI_HUB) {
                             showPermissionDashboard = false
                             mode = ViewMode.AI_HUB
                         }
-                        ModeChip("ANALYZER", mode == ViewMode.ANALYZER) {
+                        ModeChip("Phân tích", mode == ViewMode.ANALYZER) {
                             showPermissionDashboard = false
                             mode = ViewMode.ANALYZER
                         }
-                        ModeChip("WHITELIST", mode == ViewMode.WHITELIST) {
+                        ModeChip("Rổ trắng", mode == ViewMode.WHITELIST) {
                             showPermissionDashboard = false
                             mode = ViewMode.WHITELIST
                         }
-                        ModeChip("PERMISSIONS", showPermissionDashboard) {
+                        ModeChip("Quyền & kết nối", showPermissionDashboard) {
                             showPermissionDashboard = true
                             onRefreshPermissions()
                         }
-                        ModeChip("STUDIO", false) {
+                        ModeChip("Xưởng đa phương tiện", false) {
                             showPermissionDashboard = false
                             mediaStudioReq = emptyList<File>() to MediaStudioTab.EXTRACT_MP3
                         }
-                        ModeChip("BACKUP", false) {
+                        ModeChip("Sao lưu", false) {
                             showPermissionDashboard = false
                             showDataBackupDialog = true
                         }
-                        ModeChip("SETTINGS", false) {
+                        ModeChip("Cài đặt", false) {
                             onOpenDefaultAppSettings()
                         }
                     }
@@ -3568,7 +3568,7 @@ private fun TransferCenterPanel(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "Transfer Center",
+            "Trung tâm chuyển dữ liệu",
             color = TextMain,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold
