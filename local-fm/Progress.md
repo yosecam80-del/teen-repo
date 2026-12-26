@@ -140,3 +140,14 @@
 - Kiểm thử giao diện và thao tác thực tế: chờ người dùng nghiệm thu.
 - File nguồn chạm: `StorageAnalyzerEngine.kt`, `Progress.md`.
 - Backup phiên làm việc: `/data/data/com.termux/files/home/None/backup/local-fm/20261226T090330Z-21987/`.
+
+## DEEP Media — đồng bộ kết nối và phục hồi thumbnail
+
+- Scanner kiểm tra trạng thái Deep Bridge trước khi sử dụng cache và trong quá trình quét.
+- Khi Binder mất kết nối, scanner dừng, giữ kết quả đã tìm được, báo rõ trạng thái mất kết nối và không lưu kết quả chưa hoàn chỉnh vào cache.
+- Giao diện DEEP Media loại bỏ danh sách đang hiển thị khi mất kết nối; khi kết nối lại, vô hiệu hóa cache lượt quét và tải dữ liệu mới.
+- Thumbnail ảnh và video hỗ trợ thử lại sau khi kết nối DEEP phục hồi; cơ chế retry không thay đổi hành vi thumbnail LOCAL và TERMUX.
+- Bảo toàn Binder protocol, quyền DEEP, URI, Media Viewer, định danh ClipboardItem.Deep và scanner LOCAL/TERMUX.
+- Build Release và cài đặt: PASS theo `artifacts/build.sh release --install`.
+- Kiểm thử giao diện và thao tác thực tế: chờ người dùng nghiệm thu.
+- File nguồn chạm: `StorageAnalyzerEngine.kt`, `FileBrowserUi.kt`, `MediaGridUi.kt`.

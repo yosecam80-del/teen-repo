@@ -160,12 +160,13 @@ internal object VideoThumbCache {
         return File(dir, "vt_${h}.jpg")
     }
 
-    fun load(context: Context, file: File, uri: android.net.Uri? = null, onReady: (Bitmap?) -> Unit) {
+    fun load(context: Context, file: File, uri: android.net.Uri? = null, retryFailed: Boolean = false, onReady: (Bitmap?) -> Unit) {
         val key = file.path
         cache.get(key)?.let {
             onReady(it)
             return
         }
+        if (retryFailed) failed.remove(key)
         if (failed.contains(key)) {
             onReady(null)
             return
@@ -788,11 +789,12 @@ private object UriThumbCache {
 
     fun getCached(key: String): Bitmap? = cache.get(key)
 
-    fun load(context: Context, key: String, uri: android.net.Uri, onReady: (Bitmap?) -> Unit) {
+    fun load(context: Context, key: String, uri: android.net.Uri, retryFailed: Boolean = false, onReady: (Bitmap?) -> Unit) {
         cache.get(key)?.let {
             onReady(it)
             return
         }
+        if (retryFailed) failed.remove(key)
         if (failed.contains(key)) {
             onReady(null)
             return
@@ -855,7 +857,8 @@ private val GridMenuPillBg = Color(0x99000000)
 fun MediaThumbBox(
     item: FileItem,
     modifier: Modifier = Modifier,
-    badgeFontSp: Int = 11
+    badgeFontSp: Int = 11,
+    retryToken: Int = 0
 ) {
     val context = LocalContext.current
     val kind = remember(item.path, item.isDir) { FileOps.mediaKindOf(item.file) }
@@ -890,10 +893,10 @@ fun MediaThumbBox(
                 val uri = if (item.zone != MediaZone.LOCAL) item.uri else null
                 if (uri != null) {
                     val key = uri.toString()
-                    var bmp by remember(key) { mutableStateOf(UriThumbCache.getCached(key)) }
-                    LaunchedEffect(key) {
+                    var bmp by remember(key, retryToken) { mutableStateOf(UriThumbCache.getCached(key)) }
+                    LaunchedEffect(key, retryToken) {
                         if (bmp == null) {
-                            UriThumbCache.load(context, key, uri) { loaded -> bmp = loaded }
+                            UriThumbCache.load(context, key, uri, retryFailed = retryToken > 0) { loaded -> bmp = loaded }
                         }
                     }
                     val safImgBmp = remember(bmp) { bmp?.asImageBitmap() }
@@ -929,10 +932,10 @@ fun MediaThumbBox(
                 }
             }
             kind == MediaKind.VIDEO -> {
-                var bmp by remember(item.path) { mutableStateOf(VideoThumbCache.getCached(item.path)) }
-                LaunchedEffect(item.path) {
+                var bmp by remember(item.path, retryToken) { mutableStateOf(VideoThumbCache.getCached(item.path)) }
+                LaunchedEffect(item.path, retryToken) {
                     if (bmp == null) {
-                        VideoThumbCache.load(context, item.file, item.uri) { loaded -> bmp = loaded }
+                        VideoThumbCache.load(context, item.file, item.uri, retryFailed = retryToken > 0) { loaded -> bmp = loaded }
                     }
                 }
                 val vidImgBmp = remember(bmp) { bmp?.asImageBitmap() }
@@ -1577,6 +1580,7 @@ fun CategoryAlbumView(
                             ) {
                                 if (isMediaCategory && cover != null) {
                                     MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                         item = cover,
                                         modifier = Modifier.size(42.dp),
                                         badgeFontSp = 9
@@ -1650,6 +1654,7 @@ fun CategoryAlbumView(
                                 ) {
                                     if (isMediaCategory && cover != null) {
                                         MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                             item = cover,
                                             modifier = Modifier.fillMaxSize(),
                                             badgeFontSp = if (cols >= 4) 10 else 12
@@ -1779,6 +1784,7 @@ fun CategoryAlbumView(
                                         }
                                         if (isMediaCategory && album.coverItem != null) {
                                             MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                                 item = album.coverItem,
                                                 modifier = Modifier.size(40.dp),
                                                 badgeFontSp = 10
@@ -1939,6 +1945,7 @@ fun CategoryAlbumView(
                                             }
                                             if (isMediaCategory && album.coverItem != null) {
                                                 MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                                     item = album.coverItem,
                                                     modifier = Modifier.size(34.dp),
                                                     badgeFontSp = 9
@@ -2012,6 +2019,7 @@ fun CategoryAlbumView(
                             ) {
                                 if (album.coverItem != null) {
                                     MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                         item = album.coverItem,
                                         modifier = Modifier.fillMaxSize(),
                                         badgeFontSp = if (cols >= 4) 10 else 12
@@ -2163,6 +2171,7 @@ fun CategoryAlbumView(
                                 }
                                 if (isMediaCategory) {
                                     MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                         item = item,
                                         modifier = Modifier.size(42.dp),
                                         badgeFontSp = 9
@@ -2246,6 +2255,7 @@ fun CategoryAlbumView(
                             ) {
                                 Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
                                     MediaThumbBox(
+                                        retryToken = if (zone == MediaZone.DEEP) metaVersion else 0,
                                         item = item,
                                         modifier = Modifier.fillMaxSize(),
                                         badgeFontSp = if (cols >= 4) 10 else 12

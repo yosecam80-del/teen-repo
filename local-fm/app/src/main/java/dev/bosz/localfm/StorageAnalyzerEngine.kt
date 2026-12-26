@@ -701,15 +701,6 @@ object UnifiedIndexSync {
     ): MediaScanResult<DeepCachedEntry> {
         val cacheKey =
             "${DeepBridgeProto.DEEP_DATA}|${DeepBridgeProto.DEEP_OBB}|${category.name}"
-        val now = System.currentTimeMillis()
-        deepMediaCache[cacheKey]?.let { cached ->
-            if (now - cached.second < MEDIA_SCAN_CACHE_TTL_MS) {
-                runCatching { onPartial?.invoke(cached.first.entries, cached.first.progress) }
-                return cached.first
-            }
-            deepMediaCache.remove(cacheKey)
-        }
-
         if (!DeepBridgeClient.currentStatus().connected) {
             val result = MediaScanResult<DeepCachedEntry>(
                 emptyList(),
@@ -717,6 +708,15 @@ object UnifiedIndexSync {
             )
             runCatching { onPartial?.invoke(result.entries, result.progress) }
             return result
+        }
+
+        val now = System.currentTimeMillis()
+        deepMediaCache[cacheKey]?.let { cached ->
+            if (now - cached.second < MEDIA_SCAN_CACHE_TTL_MS) {
+                runCatching { onPartial?.invoke(cached.first.entries, cached.first.progress) }
+                return cached.first
+            }
+            deepMediaCache.remove(cacheKey)
         }
 
         val roots = listOf(DeepBridgeProto.DEEP_DATA, DeepBridgeProto.DEEP_OBB)
@@ -760,6 +760,10 @@ object UnifiedIndexSync {
                 stopReason = "Đã chuyển khỏi danh mục đang quét"
                 break
             }
+            if (!DeepBridgeClient.currentStatus().connected) {
+                stopReason = "Deep Bridge đã ngắt kết nối trong khi quét"
+                break
+            }
             if (System.currentTimeMillis() >= deadline) {
                 stopReason = "Hết thời gian quét tổng"
                 break
@@ -783,6 +787,14 @@ object UnifiedIndexSync {
 
             val children = response.getOrNull()
             if (children == null) {
+                val bridgeStatus = runCatching {
+                    DeepBridgeClient.refreshStatus()
+                }.getOrNull()
+                if (bridgeStatus?.connected != true) {
+                    stopReason = "Deep Bridge đã ngắt kết nối trong khi quét"
+                    publish(force = true)
+                    break
+                }
                 failed++
                 publish()
                 continue
@@ -815,11 +827,13 @@ object UnifiedIndexSync {
             if (stopReason != null) break
         }
 
+        val bridgeConnected = DeepBridgeClient.currentStatus().connected
         val complete = successfulRoots.containsAll(roots) &&
-            queue.isEmpty() && failed == 0 && stopReason == null
+            queue.isEmpty() && failed == 0 && stopReason == null && bridgeConnected
 
         val reason = if (complete) null else stopReason
-            ?: if (failed > 0) "Có $failed thư mục DEEP không đọc được"
+            ?: if (!bridgeConnected) "Deep Bridge đã ngắt kết nối trong khi quét"
+            else if (failed > 0) "Có $failed thư mục DEEP không đọc được"
             else if (!successfulRoots.containsAll(roots)) "Không đọc được đủ hai root DEEP"
             else "Cây DEEP chưa được duyệt hết"
 

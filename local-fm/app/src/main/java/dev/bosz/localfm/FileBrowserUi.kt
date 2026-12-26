@@ -645,6 +645,34 @@ fun LocalFmApp(
         }
     }
 
+    LaunchedEffect(deepConnected, mode, activeMediaZone) {
+        if (mode == ViewMode.MEDIA_DEEP && activeMediaZone == MediaZone.DEEP) {
+            catSeq.incrementAndGet()
+            categoryLoading = false
+            categoryItems = emptyList()
+            selectedCategoryFolder = null
+            categoryNotice = null
+
+            if (deepConnected) {
+                categoryError = null
+                UnifiedIndexSync.invalidateMediaScanCache()
+                metaVersion++
+                activeCategory?.let {
+                    loadCategory(
+                        it,
+                        MediaZone.DEEP,
+                        silent = true,
+                        termuxTreeUri = termuxTreeUri,
+                        deepConnected = true
+                    )
+                }
+            } else {
+                categoryError = "Deep Bridge đã ngắt kết nối"
+                statusText = "Đa phương tiện DEEP: Deep Bridge đã ngắt kết nối"
+            }
+        }
+    }
+
     fun refreshVisible(silent: Boolean = false) {
         onRefreshStorage()
         FileOps.invalidateCategoryCache()
