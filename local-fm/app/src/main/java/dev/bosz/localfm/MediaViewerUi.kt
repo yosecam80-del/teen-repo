@@ -100,7 +100,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun MediaViewerOverlay(
     session: MediaViewerSession,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onQueueTransfer: (FileItem, ClipboardMode) -> Unit
 ) {
     var index by remember(session) {
         mutableStateOf(session.initialIndex.coerceIn(0, (session.items.size - 1).coerceAtLeast(0)))
@@ -374,6 +375,12 @@ fun MediaViewerOverlay(
             ItemDetailCopyDialog(
                 title = "Thông tin $kindLabel",
                 fields = infoFields,
+                onCopyItem = {
+                    onQueueTransfer(current, ClipboardMode.COPY)
+                },
+                onMoveItem = {
+                    onQueueTransfer(current, ClipboardMode.CUT)
+                },
                 onDismiss = {
                     showInfoDialog = false
                     videoInteractTick++

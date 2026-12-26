@@ -115,6 +115,8 @@ fun ScrollableDialogColumn(
 fun ItemDetailCopyDialog(
     title: String,
     fields: List<DetailCopyField>,
+    onCopyItem: (() -> Unit)? = null,
+    onMoveItem: (() -> Unit)? = null,
     containerColor: Color = FmTheme.c.surface,
     accentColor: Color = FmTheme.c.accent,
     textMainColor: Color = FmTheme.c.textMain,
@@ -198,6 +200,73 @@ fun ItemDetailCopyDialog(
                             fontFamily = if (f.mono) FontFamily.Monospace else FontFamily.Default,
                             color = if (f.mono) textMainColor else Color(0xFFE2E8F0)
                         )
+                    }
+                }
+
+                if (onCopyItem != null || onMoveItem != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(FmTheme.c.surfaceElevated)
+                            .border(0.7.dp, FmTheme.c.border, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 9.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Chuyển tệp đang xem",
+                            fontSize = 11.5.sp,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Đưa tệp gốc vào khay chuyển; chọn thư mục đích ở Duyệt rồi bấm Dán.",
+                            fontSize = 10.5.sp,
+                            color = textSubColor
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            onCopyItem?.let { action ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(FmTheme.c.selectionBg)
+                                        .border(0.8.dp, accentColor, RoundedCornerShape(7.dp))
+                                        .clickable(onClick = action)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Chép",
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            onMoveItem?.let { action ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF1E293B))
+                                        .border(0.8.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                        .clickable(onClick = action)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Dời",
+                                        color = accentColor,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

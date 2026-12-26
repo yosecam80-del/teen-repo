@@ -3334,7 +3334,55 @@ fun LocalFmApp(
     mediaSession?.let { sess ->
         MediaViewerOverlay(
             session = sess,
-            onClose = { mediaSession = null }
+            onClose = { mediaSession = null },
+            onQueueTransfer = { item, clipMode ->
+                val transferItem = when (item.zone) {
+                    MediaZone.LOCAL -> {
+                        if (item.file.isFile && item.file.canRead()) {
+                            ClipboardItem.Local(item.path)
+                        } else {
+                            null
+                        }
+                    }
+                    MediaZone.TERMUX -> {
+                        item.takeIf { it.uri != null }?.let {
+                            fileItemToClipboardItem(it)
+                        }
+                    }
+                    MediaZone.DEEP -> {
+                        item.takeIf { it.path.isNotBlank() }?.let {
+                            fileItemToClipboardItem(it)
+                        }
+                    }
+                }
+
+                if (transferItem == null) {
+                    val message = when (item.zone) {
+                        MediaZone.LOCAL ->
+                            "Tệp LOCAL không còn là nguồn tệp đọc được."
+                        MediaZone.TERMUX ->
+                            "Không xác định được nguồn TERMUX hoặc quyền SAF đã mất."
+                        MediaZone.DEEP ->
+                            "Không xác định được đường dẫn nguồn DEEP."
+                    }
+                    statusText = message
+                    android.widget.Toast.makeText(
+                        context,
+                        message,
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    putClipboardItems(clipMode, listOf(transferItem))
+                    showPermissionDashboard = false
+                    showTransferCenter = true
+                    mediaSession = null
+                    statusText = if (clipMode == ClipboardMode.COPY) {
+                        "Đã đưa tệp vào khay chép. Chọn thư mục đích trong Duyệt rồi bấm Dán."
+                    } else {
+                        "Đã đưa tệp vào khay dời. Chọn thư mục đích trong Duyệt rồi bấm Dán."
+                    }
+                }
+            }
         )
     }
 

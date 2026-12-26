@@ -794,7 +794,12 @@ fun TermuxSafBrowser(
             val fileItems = sameKind.map { s ->
                 val f = File("/termux/${s.docId}")
                 uriMap[f.path] = s.uri
-                FileItem(f, s.name, f.path, false, s.size, s.lastModified, parentDocumentId = s.parentDocumentId)
+                FileItem(
+                    f, s.name, f.path, false, s.size, s.lastModified,
+                    zone = MediaZone.TERMUX,
+                    uri = s.uri,
+                    parentDocumentId = s.parentDocumentId
+                )
             }
             val initIdx = sameKind.indexOfFirst { it.docId == item.docId }.coerceAtLeast(0)
             onOpenMediaSession(MediaViewerSession(kind, fileItems, initIdx, uriMap))

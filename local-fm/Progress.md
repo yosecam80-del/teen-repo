@@ -76,3 +76,14 @@
 - Trạng thái quyền và kết nối: được kiểm tra trong quá trình nghiệm thu.
 - Ghi chú tồn đọng: không có theo xác nhận của người dùng.
 - Trạng thái: hoàn thành nghiệm thu TERMUX Explorer.
+
+## Media Viewer: chuyển trực tiếp từ bảng thông tin
+
+- Bảng thông tin ảnh, video và âm thanh có node Chép/Dời cho tệp đang xem; thao tác đưa định danh nguồn vào khay chuyển hiện có.
+- Sau khi đưa tệp vào khay, trình xem đóng và tab Chuyển mở; chọn thư mục đích trong Duyệt rồi thực hiện Dán theo luồng hiện hành.
+- Media TERMUX giữ vùng dữ liệu, SAF URI và document ID; Media DEEP giữ vùng dữ liệu, URI truy cập và đường dẫn nguồn.
+- Unified Search giữ đúng định danh TERMUX/DEEP khi mở Media.
+- Build/cài đặt: PASS theo artifacts/build.sh release --install.
+- Kiểm thử giao diện và luồng chuyển thực tế: chờ người dùng nghiệm thu.
+- File nguồn chạm: DetailCopyDialog.kt, MediaViewerUi.kt, FileBrowserUi.kt, TermuxSafOps.kt, DeepBridgeUi.kt, SearchUi.kt.
+- Backup phiên làm việc: ~/None/backup/local-fm/20261226T014043Z-21562/.

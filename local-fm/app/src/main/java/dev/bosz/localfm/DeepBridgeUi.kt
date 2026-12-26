@@ -240,8 +240,14 @@ fun DeepStorageBrowser(
             val uriMap = HashMap<String, android.net.Uri>(sameKind.size)
             val fileItems = sameKind.map { d ->
                 val f = java.io.File(d.path)
-                uriMap[f.path] = DeepBridgeProto.mediaUriForPath(d.path)
-                FileItem(f, d.name, f.path, false, d.size, d.lastModified)
+                val mediaUri = DeepBridgeProto.mediaUriForPath(d.path)
+                uriMap[f.path] = mediaUri
+                FileItem(
+                    f, d.name, f.path, false, d.size, d.lastModified,
+                    zone = MediaZone.DEEP,
+                    uri = mediaUri,
+                    deepPath = d.path
+                )
             }
             val initIdx = sameKind.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
             onOpenMediaSession(MediaViewerSession(kind, fileItems, initIdx, uriMap))

@@ -216,12 +216,29 @@ fun SearchScreen(
             when (h) {
                 is SearchHit.Local -> mediaItems.add(h.item)
                 is SearchHit.Saf -> {
-                    mediaItems.add(FileItem(File("/termux/${h.name}"), h.name, h.item.docId, false, h.size, h.lastModified, parentDocumentId = h.item.parentDocumentId))
+                    mediaItems.add(
+                        FileItem(
+                            File("/termux/${h.name}"), h.name, h.item.docId,
+                            false, h.size, h.lastModified,
+                            zone = MediaZone.TERMUX,
+                            uri = h.item.uri,
+                            parentDocumentId = h.item.parentDocumentId
+                        )
+                    )
                     uriMap[h.item.docId] = h.item.uri
                 }
                 is SearchHit.Deep -> {
-                    mediaItems.add(FileItem(File(h.item.path), h.name, h.item.path, false, h.size, h.lastModified))
-                    uriMap[h.item.path] = DeepBridgeProto.mediaUriForPath(h.item.path)
+                    val mediaUri = DeepBridgeProto.mediaUriForPath(h.item.path)
+                    mediaItems.add(
+                        FileItem(
+                            File(h.item.path), h.name, h.item.path,
+                            false, h.size, h.lastModified,
+                            zone = MediaZone.DEEP,
+                            uri = mediaUri,
+                            deepPath = h.item.path
+                        )
+                    )
+                    uriMap[h.item.path] = mediaUri
                 }
             }
         }
